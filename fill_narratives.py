@@ -152,7 +152,7 @@ D. Per-company tables with ZERO real data: some report sections (e.g.
 9. Key Levels: fill Support, Resistance, Key Level, Notes for each row.
 10. Sentiment Gauges: use CNN Fear & Greed value if present; estimate
     "Greed/Fear/Extreme Fear/Extreme Greed" from VIX and price action if not.
-11. Earnings Calendar: this table is pre-filled with real data (Nasdaq).
+11. Earnings Calendar: this table is pre-filled with real data (Alpha Vantage, S&P 500 only).
     Leave every row exactly as written — do not add, remove, or "correct"
     tickers, companies, EPS estimates, or timing. Same rule as Analyst
     Actions (CRITICAL rule A): never invent Rev Est or Implied Move figures

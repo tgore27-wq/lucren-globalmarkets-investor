@@ -423,59 +423,86 @@ def fetch_economic_calendar(target_date):
     return filtered
 
 # ---------------------------------------------------------------------------
-# Nasdaq — Earnings Calendar (free, public, no key)
+# Alpha Vantage — Earnings Calendar (S&P 500 only)
 # ---------------------------------------------------------------------------
 
-_NASDAQ_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-    "Accept": "application/json",
-}
+_AV_TIME_LABELS = {"pre-market": "Pre", "post-market": "After"}
+_EARNINGS_CSV = None
 
-_NASDAQ_TIME_LABELS = {
-    "time-pre-market":    "Pre",
-    "time-after-hours":   "After",
-    "time-during-market": "During",
-    "time-not-supplied":  "TBD",
-}
 
-def _parse_market_cap(raw):
+def pick_notable_earnings(csv_text, week_dates, caps, names):
+    """One entry per weekday {"day","date"}; adds {"ticker","company","time",
+    "eps_est"} for the largest-cap S&P 500 company (a key of caps) reporting
+    that day. Days before the CSV's first reportDate (or every day, if the
+    CSV is unusable) get "unavailable": True — AV only lists upcoming dates."""
+    import csv, io as _io
+    rows = []
     try:
-        return float(str(raw).replace("$", "").replace(",", "") or 0)
+        rows = [r for r in csv.DictReader(_io.StringIO(csv_text)) if r.get("reportDate")]
     except Exception:
-        return 0.0
+        rows = []
+    first = min((r["reportDate"] for r in rows), default=None)
+    out = []
+    for label, day in zip(["Mon", "Tue", "Wed", "Thu", "Fri"], week_dates):
+        entry = {"day": label, "date": day}
+        if first is None or day < first:
+            entry["unavailable"] = True
+        else:
+            todays = [r for r in rows if r["reportDate"] == day and r.get("symbol") in caps]
+            if todays:
+                top = max(todays, key=lambda r: caps[r["symbol"]])
+                entry.update({
+                    "ticker": top["symbol"],
+                    "company": names.get(top["symbol"], top.get("name", "")),
+                    "time": _AV_TIME_LABELS.get((top.get("timeOfTheDay") or "").strip(), "TBD"),
+                    "eps_est": (top.get("estimate") or "").strip(),
+                })
+        out.append(entry)
+    return out
 
-def _fetch_nasdaq_earnings_day(date_str):
-    """Return the single largest-cap company reporting earnings on date_str,
-    or None if the market is closed / no earnings / request fails."""
-    try:
-        r = requests.get("https://api.nasdaq.com/api/calendar/earnings",
-                         params={"date": date_str}, headers=_NASDAQ_HEADERS, timeout=10)
-        rows = (r.json().get("data") or {}).get("rows") or []
-    except Exception as e:
-        print(f"  [Nasdaq earnings] {date_str}: {e}")
-        return None
-    if not rows:
-        return None
-    top = max(rows, key=lambda row: _parse_market_cap(row.get("marketCap")))
-    return {
-        "ticker":  top.get("symbol", ""),
-        "company": top.get("name", ""),
-        "time":    _NASDAQ_TIME_LABELS.get(top.get("time", ""), "TBD"),
-        "eps_est": top.get("epsForecast", ""),
-    }
+
+def earnings_rows(week):
+    rows = []
+    for e in week:
+        day = cell(e.get("day"))
+        if e.get("ticker"):
+            rows.append(f"| {day} | {cell(e['ticker'])} | {cell(e.get('company'))} | "
+                        f"{cell(e.get('time'))} | {cell(e.get('eps_est'))} | — | — |")
+        elif e.get("unavailable"):
+            rows.append(f"| {day} | — | *Earnings data not available for this date* | — | — | — | — |")
+        else:
+            rows.append(f"| {day} | — | *No major earnings scheduled* | — | — | — | — |")
+    return rows
+
 
 def fetch_earnings_calendar(report_date):
-    """Most notable (largest market cap) earnings report per weekday, Mon-Fri,
-    for the week containing report_date. Free Nasdaq public endpoint, no key."""
-    print("Fetching earnings calendar (Nasdaq)...")
+    """Largest S&P 500 company reporting each weekday (Mon-Fri) of the week
+    containing report_date. Alpha Vantage EARNINGS_CALENDAR (one call per
+    process), filtered to S&P 500 members, ranked by market cap."""
+    global _EARNINGS_CSV
+    print("Fetching earnings calendar (Alpha Vantage)...")
     d = datetime.strptime(report_date, "%Y-%m-%d")
     monday = d - timedelta(days=d.weekday())
-    week = []
-    for i, label in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri"]):
-        day_date = (monday + timedelta(days=i)).strftime("%Y-%m-%d")
-        entry = _fetch_nasdaq_earnings_day(day_date)
-        week.append({"day": label, "date": day_date, **(entry or {})})
+    week_dates = [(monday + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(5)]
+    if _EARNINGS_CSV is None:
+        try:
+            r = requests.get(AV_BASE, params={"function": "EARNINGS_CALENDAR",
+                             "horizon": "3month", "apikey": AV_KEY}, timeout=30)
+            _EARNINGS_CSV = r.text
+        except Exception as e:
+            print(f"  [AV earnings] {e}")
+            _EARNINGS_CSV = ""
+    universe = market_breadth.get_sp500_universe()
+    names = {u["ticker"]: u["company"] for u in universe}
+    reporting = set()
+    try:
+        import csv, io as _io
+        reporting = {r.get("symbol") for r in csv.DictReader(_io.StringIO(_EARNINGS_CSV))
+                     if r.get("reportDate") in week_dates and r.get("symbol") in names}
+    except Exception:
+        pass
+    caps = market_breadth.get_market_caps(sorted(reporting)) if reporting else {}
+    week = pick_notable_earnings(_EARNINGS_CSV, week_dates, caps, names)
     found = sum(1 for e in week if e.get("ticker"))
     print(f"  {found}/5 weekdays with a notable earnings report")
     return week
@@ -1111,16 +1138,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "| Day | Ticker | Company | Time | EPS Est | Rev Est | Implied Move |",
         "|-----|--------|---------|------|---------|---------|--------------|",
     ]
-    for e in (earnings or []):
-        ticker  = e.get("ticker", "")
-        company = e.get("company", "")
-        time_   = e.get("time", "")
-        eps     = e.get("eps_est", "")
-        if not ticker:
-            L.append(f"| {e.get('day', '')} | — | *No major earnings scheduled* | — | — | — | — |")
-        else:
-            L.append(f"| {e.get('day', '')} | {ticker} | {company} | {time_} | "
-                      f"{eps or '—'} | — | — |")
+    L += earnings_rows(earnings or [])
 
     L += ["", "---", "",
         "## Today's Economic Calendar", "",
