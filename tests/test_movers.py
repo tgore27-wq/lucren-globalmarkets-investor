@@ -48,3 +48,45 @@ def test_gainer_rows_no_blank_cells():
 
 def test_cell():
     assert gr.cell(None) == "—" and gr.cell("") == "—" and gr.cell(float("nan")) == "—" and gr.cell(3) == "3"
+
+
+def _intraday(rows):
+    """rows: {timestamp_str: {ticker: price}} -> yfinance-style 5m frame in ET."""
+    import pandas as pd
+    idx = pd.DatetimeIndex([pd.Timestamp(k, tz="America/New_York") for k in rows])
+    tickers = sorted({t for v in rows.values() for t in v})
+    cols = {(t, "Close"): [rows[k].get(t, float("nan")) for k in rows] for t in tickers}
+    df = pd.DataFrame(cols, index=idx)
+    df.columns = pd.MultiIndex.from_tuples(df.columns)
+    return df
+
+
+def test_rank_extended_pre_window():
+    df = _intraday({
+        "2026-12-28 08:00": {"AAA": 105, "BBB": 95},
+        "2026-12-28 10:00": {"AAA": 200, "BBB": 95},
+        "2026-12-24 08:00": {"AAA": 300, "BBB": 1},
+    })
+    g, l = movers.rank_extended(df, {"AAA": 100, "BBB": 100}, _uni(["AAA", "BBB"]), "pre", "2026-12-28", n=1)
+    assert g[0]["ticker"] == "AAA" and round(g[0]["pct"], 2) == 5.0 and g[0]["close"] == 105
+    assert l[0]["ticker"] == "BBB" and round(l[0]["pct"], 2) == -5.0
+
+
+def test_rank_extended_post_window():
+    df = _intraday({"2026-12-28 15:55": {"AAA": 100}, "2026-12-28 17:00": {"AAA": 90}})
+    g, l = movers.rank_extended(df, {"AAA": 100}, _uni(["AAA"]), "post", "2026-12-28", n=1)
+    assert l == [] or l[0]["ticker"] == "AAA"
+    assert round((g + l)[0]["pct"], 2) == -10.0
+
+
+def test_extended_movers_old_date_empty(monkeypatch):
+    import yfinance as yf
+    def boom(*a, **k):
+        raise AssertionError("network called")
+    monkeypatch.setattr(yf, "download", boom)
+    assert movers.fetch_extended_movers("pre", "2026-09-01") == ([], [])
+
+
+def test_mover_rows_padded_no_blanks():
+    rows = gr.mover_rows([{"ticker": "AAA", "company": "A Inc", "pct": -2.5}])
+    assert rows == ["| AAA | A Inc | -2.50% | — |", "| — | — | — | — |", "| — | — | — | — |"]

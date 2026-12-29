@@ -10,7 +10,7 @@ Data sources:
   FRED API         — 10Y Yield, 2Y Yield, Fed Funds Rate, DXY
   Forex Factory    — Economic Calendar
   Finnhub          — Analyst Actions
-  FMP              — Pre/After-Hours Movers
+  yfinance         — Pre/After-Hours Movers (S&P 500)
   CNN              — Fear & Greed Index
 
 Usage:
@@ -63,7 +63,6 @@ FRED_KEY     = ENV.get("FRED_API_KEY", "")
 POLYGON_BASE = "https://api.polygon.io"
 AV_BASE      = "https://www.alphavantage.co/query"
 FINNHUB_BASE = "https://finnhub.io/api/v1"
-FMP_BASE     = "https://financialmodelingprep.com/api/v3"
 FRED_BASE    = "https://api.stlouisfed.org/fred"
 
 # ---------------------------------------------------------------------------
@@ -482,65 +481,7 @@ def fetch_earnings_calendar(report_date):
     return week
 
 # ---------------------------------------------------------------------------
-# FMP — Pre/After-Hours Movers
 # ---------------------------------------------------------------------------
-
-def _fmp_ok():
-    if not FMP_KEY:
-        return False
-    try:
-        r = requests.get(f"{FMP_BASE}/stock_market/gainers",
-                         params={"apikey": FMP_KEY}, timeout=8)
-        data = r.json()
-        return isinstance(data, list) and len(data) > 0
-    except Exception:
-        return False
-
-_fmp_valid = None
-
-def fmp_valid():
-    global _fmp_valid
-    if _fmp_valid is None:
-        _fmp_valid = _fmp_ok()
-        if not _fmp_valid:
-            print("  [FMP] Key invalid — skipping pre/after-hours movers.")
-    return _fmp_valid
-
-
-def fetch_premarket_movers():
-    if not fmp_valid():
-        return [], []
-    print("Fetching pre-market movers (FMP)...")
-    try:
-        r = requests.get(f"{FMP_BASE}/pre-market-movers",
-                         params={"apikey": FMP_KEY}, timeout=10)
-        items = r.json() if isinstance(r.json(), list) else []
-        gainers = sorted([x for x in items if x.get("changesPercentage", 0) > 0],
-                         key=lambda x: x["changesPercentage"], reverse=True)[:5]
-        losers  = sorted([x for x in items if x.get("changesPercentage", 0) < 0],
-                         key=lambda x: x["changesPercentage"])[:5]
-        return gainers, losers
-    except Exception as e:
-        print(f"  [FMP premarket error]: {e}")
-        return [], []
-
-
-def fetch_afterhours_movers():
-    if not fmp_valid():
-        return [], []
-    print("Fetching after-hours movers (FMP)...")
-    try:
-        r = requests.get(f"{FMP_BASE}/after-hours-movers",
-                         params={"apikey": FMP_KEY}, timeout=10)
-        items = r.json() if isinstance(r.json(), list) else []
-        gainers = sorted([x for x in items if x.get("changesPercentage", 0) > 0],
-                         key=lambda x: x["changesPercentage"], reverse=True)[:5]
-        losers  = sorted([x for x in items if x.get("changesPercentage", 0) < 0],
-                         key=lambda x: x["changesPercentage"])[:5]
-        return gainers, losers
-    except Exception as e:
-        print(f"  [FMP afterhours error]: {e}")
-        return [], []
 
 # ---------------------------------------------------------------------------
 # CNN Fear & Greed
@@ -988,14 +929,11 @@ def econ_rows(events, include_actual=False):
     return rows
 
 def mover_rows(items):
-    rows = []
-    for x in items:
-        ticker  = x.get("ticker") or x.get("symbol", "")
-        name    = x.get("companyName") or x.get("name", "")
-        pct_chg = x.get("change_percentage") or x.get("changesPercentage", "")
-        rows.append(f"| {ticker} | {name} | {pct_chg} | |")
+    """items: movers.Mover dicts. Columns: Ticker | Company | % Change | Catalyst."""
+    rows = [f"| {cell(x.get('ticker'))} | {cell(x.get('company'))} | {cell(fmt_pct(x.get('pct')))} | — |"
+            for x in items]
     while len(rows) < 3:
-        rows.append("| | | | |")
+        rows.append("| — | — | — | — |")
     return rows
 
 def vix_signal(val):
@@ -1437,7 +1375,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     ]
 
     L += ["", "---", "",
-        "## After-Hours Movers", "",
+        "## After-Hours Movers (early, as of 4:20 PM ET)", "",
         "### After-Hours Gainers",
         "| Ticker | Company | % Change | Catalyst |",
         "|--------|---------|----------|---------|",
@@ -1831,13 +1769,6 @@ def main():
     # Fear & Greed (current — best we can do for historical is current value)
     fg_score, fg_label = fetch_fear_greed()
 
-    # Pre/after-hours movers (current day, real-time only)
-    pre_g, pre_l = ([], [])
-    ah_g, ah_l   = ([], [])
-    if report_type in ("open", "both", "all"):
-        pre_g, pre_l = fetch_premarket_movers()
-    if report_type in ("close", "both", "all"):
-        ah_g, ah_l = fetch_afterhours_movers()
 
     if len(dates) > 1 or report_type in ("weekly", "all"):
         # Batch: fetch bars once
@@ -1868,6 +1799,7 @@ def main():
             breadth = market_breadth.fetch_market_breadth(report_date)
 
             if report_type in ("open", "both", "all"):
+                pre_g, pre_l = movers.fetch_extended_movers("pre", report_date, n=3)
                 earn = fetch_earnings_calendar(report_date)
                 content = build_open_report(report_date, prices, macro,
                                             pre_g, pre_l, upgr, downgr, econ,
@@ -1881,6 +1813,7 @@ def main():
                 gainers, losers = movers.rank_movers(movers.daily_changes(
                     market_breadth.get_sp500_bars(),
                     market_breadth.get_sp500_universe(), report_date))
+                ah_g, ah_l = movers.fetch_extended_movers("post", report_date, n=3)
                 print(f"  S&P 500 movers: +{[m['ticker'] for m in gainers]} "
                       f"-{[m['ticker'] for m in losers]}")
                 content = build_close_report(report_date, prices, macro,

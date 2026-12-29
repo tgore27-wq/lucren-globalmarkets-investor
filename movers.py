@@ -73,3 +73,82 @@ def rank_movers(changes, n=5):
     losers = ordered[:k]
     gainers = list(reversed(ordered[-k:])) if k else []
     return gainers, losers
+
+
+ET = "America/New_York"
+SESSION_WINDOWS = {"pre": ("04:00", "09:29"), "post": ("16:00", "19:59")}
+MAX_INTRADAY_AGE_DAYS = 55  # yfinance keeps ~60 days of 5m bars
+
+
+def rank_extended(intraday, prev_close, universe, session, report_date, n=5):
+    """Extended-hours movers: last price inside the session window on
+    report_date vs. prev_close[ticker]. Gainers are pct > 0 (desc), losers
+    pct < 0 (asc). Tickers with no bars in the window are skipped."""
+    if intraday is None or getattr(intraday, "empty", True):
+        return [], []
+    start, end = SESSION_WINDOWS[session]
+    idx = intraday.index
+    if idx.tz is None:
+        idx = idx.tz_localize(ET)
+    else:
+        idx = idx.tz_convert(ET)
+    frame = intraday.copy()
+    frame.index = idx
+    day = frame[frame.index.strftime("%Y-%m-%d") == report_date]
+    window = day.between_time(start, end)
+    info = {u["ticker"]: u for u in universe}
+    rows = []
+    for ticker in sorted({t for t, _ in frame.columns}):
+        ref = prev_close.get(ticker)
+        if not ref:
+            continue
+        s = _series(window, ticker, "Close")
+        if s.empty:
+            continue
+        last = float(s.iloc[-1])
+        u = info.get(ticker, {})
+        rows.append({"ticker": ticker, "company": u.get("company", ""),
+                     "sector": u.get("sector", ""), "close": last,
+                     "pct": (last / ref - 1) * 100, "vol_ratio": None})
+    gainers = sorted((r for r in rows if r["pct"] > 0), key=lambda r: -r["pct"])[:n]
+    losers = sorted((r for r in rows if r["pct"] < 0), key=lambda r: r["pct"])[:n]
+    return gainers, losers
+
+
+def fetch_extended_movers(session, report_date, n=5):
+    """S&P 500 pre-market ('pre') or after-hours ('post') movers for
+    report_date. Returns ([], []) when report_date is too old for yfinance
+    intraday data, or on any failure."""
+    from datetime import datetime
+    import yfinance as yf
+    import market_breadth
+
+    age = (datetime.now() - datetime.strptime(report_date, "%Y-%m-%d")).days
+    if age > MAX_INTRADAY_AGE_DAYS:
+        print(f"  [extended movers] {report_date} older than {MAX_INTRADAY_AGE_DAYS}d — no intraday data.")
+        return [], []
+    label = "pre-market" if session == "pre" else "after-hours"
+    print(f"Fetching {label} movers (S&P 500, yfinance)...")
+    try:
+        universe = market_breadth.get_sp500_universe()
+        daily = market_breadth.get_sp500_bars()
+        prev_close = {}
+        target = pd.Timestamp(report_date)
+        for u in universe:
+            c = _series(daily, u["ticker"], "Close")
+            if session == "pre":
+                c = c[c.index < target]       # prior session's close
+            else:
+                c = c[c.index <= target]      # the report date's close
+            if not c.empty:
+                prev_close[u["ticker"]] = float(c.iloc[-1])
+        nxt = (pd.Timestamp(report_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        intraday = yf.download([u["ticker"] for u in universe], start=report_date,
+                               end=nxt, interval="5m", prepost=True, progress=False,
+                               threads=True, group_by="ticker")
+        g, l = rank_extended(intraday, prev_close, universe, session, report_date, n)
+        print(f"  {label}: +{[m['ticker'] for m in g]} -{[m['ticker'] for m in l]}")
+        return g, l
+    except Exception as e:
+        print(f"  [extended movers] failed: {e}")
+        return [], []
