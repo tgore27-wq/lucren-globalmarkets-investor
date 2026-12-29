@@ -931,6 +931,13 @@ def fg_label_detail(score):
 # US market holidays (NYSE/Nasdaq full closures)
 # ---------------------------------------------------------------------------
 
+# NYSE 1:00 PM ET early closes (nyse.com holiday calendar).
+US_EARLY_CLOSES = {
+    "2026-11-27": "1:00 PM ET",
+    "2026-12-24": "1:00 PM ET",
+    "2027-11-26": "1:00 PM ET",
+}
+
 US_MARKET_HOLIDAYS = {
     "2026-01-01": "New Year's Day",
     "2026-01-19": "Martin Luther King Jr. Day",
@@ -1194,7 +1201,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         f"# Market Open Report — {dstr} ({dow})",
         f"**Report Type:** Open",
         f"**Generated:** {now_et} ET",
-        f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening'}",
+        f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening' + (' · Early close: ' + US_EARLY_CLOSES[report_date] if report_date in US_EARLY_CLOSES else '')}",
         "", "---", "",
     ] + page1_sections("open", report_date, prices, futures=futures,
                        futures_prev=futures_prev) + headlines_section(headlines or []) \
@@ -1387,7 +1394,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         f"# Market Close Report — {dstr} ({dow})",
         f"**Report Type:** Close",
         f"**Generated:** {now_et} ET",
-        f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else 'Closed'}",
+        f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else ('Early close: ' + US_EARLY_CLOSES[report_date] if report_date in US_EARLY_CLOSES else 'Closed')}",
         "", "---", "",
     ] + page1_sections("close", report_date, prices) + headlines_section(headlines or []) \
       + unusual_volume_section(unusual or [], "Unusual Volume (S&P 500)", is_session(report_date)) \

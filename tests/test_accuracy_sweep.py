@@ -82,3 +82,12 @@ def test_prompt_rules_numbered_and_cover_new_tables():
         assert t in fn.SYSTEM_PROMPT
     assert "Do not write rate-move probabilities" in fn.SYSTEM_PROMPT
     assert "fill ONLY from a supplied headline" not in fn.SYSTEM_PROMPT
+
+
+def test_market_status_early_close():
+    close = gr.build_close_report("2026-12-24", {}, {}, [], [], [], [], [], [], [], None, "")
+    assert "**Market Status:** Early close: 1:00 PM ET" in close
+    opn = gr.build_open_report("2026-12-24", {}, {}, [], [], [], [], [], None, "")
+    assert "**Market Status:** Pre-Market / Opening · Early close: 1:00 PM ET" in opn
+    normal = gr.build_close_report("2026-12-23", {}, {}, [], [], [], [], [], [], [], None, "")
+    assert "**Market Status:** Closed" in normal
