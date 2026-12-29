@@ -106,12 +106,13 @@ def get_ndx_universe():
 
 @functools.lru_cache(maxsize=1)
 def get_ndx_bars():
-    """Nasdaq-100 daily bars (~3 months), downloaded once per process."""
+    """Nasdaq-100 daily bars (1 year, so backfill months back still has
+    data), downloaded once per process."""
     universe = get_ndx_universe()
     if not universe:
         return None
     try:
-        return yf.download([u["ticker"] for u in universe], period="3mo",
+        return yf.download([u["ticker"] for u in universe], period="1y",
                            progress=False, threads=True, group_by="ticker")
     except Exception as e:
         print(f"  [Nasdaq-100 bars] download failed: {e}")
@@ -119,18 +120,20 @@ def get_ndx_bars():
 
 
 def get_market_caps(tickers):
-    """{ticker: market cap} via yfinance fast_info (8 threads), cached 7 days.
-    Tickers that fail are omitted."""
+    """{ticker: market cap} via yfinance fast_info (8 threads). Each cache
+    entry is [cap, fetched_epoch] and expires on its own after
+    CACHE_MAX_AGE_DAYS (rewriting the file must not extend old entries).
+    Old flat-format entries (no timestamp) count as expired. Tickers that
+    fail are omitted."""
     from concurrent.futures import ThreadPoolExecutor
-    cache = {}
-    if CAP_CACHE_FILE.exists():
-        try:
-            cache = json.loads(CAP_CACHE_FILE.read_text())
-        except Exception:
-            cache = {}
-    if not _cache_fresh(CAP_CACHE_FILE):
+    now = time.time()
+    try:
+        cache = json.loads(CAP_CACHE_FILE.read_text()) if CAP_CACHE_FILE.exists() else {}
+    except Exception:
         cache = {}
-    missing = [t for t in tickers if t not in cache]
+    fresh = {t: v for t, v in cache.items()
+             if isinstance(v, list) and len(v) == 2 and (now - v[1]) / 86400 < CACHE_MAX_AGE_DAYS}
+    missing = [t for t in tickers if t not in fresh]
     if missing:
         def one(t):
             try:
@@ -140,12 +143,12 @@ def get_market_caps(tickers):
         with ThreadPoolExecutor(8) as ex:
             for t, cap in ex.map(one, missing):
                 if cap:
-                    cache[t] = cap
+                    fresh[t] = [cap, now]
         try:
-            CAP_CACHE_FILE.write_text(json.dumps(cache))
+            CAP_CACHE_FILE.write_text(json.dumps(fresh))
         except Exception as e:
             print(f"  [market caps] cache write failed: {e}")
-    return {t: cache[t] for t in tickers if t in cache}
+    return {t: fresh[t][0] for t in tickers if t in fresh}
 
 
 def top_by_market_cap(n=10):

@@ -26,3 +26,38 @@ def test_top_by_market_cap_one_per_company(monkeypatch):
     monkeypatch.setattr(mb, "get_sp500_universe", lambda: uni)
     monkeypatch.setattr(mb, "get_market_caps", lambda ts: {"GOOGL": 9, "GOOG": 8, "MSFT": 5})
     assert mb.top_by_market_cap(2) == ["GOOGL", "MSFT"]
+
+
+# --- Task 10: deferred minors ------------------------------------------------
+import json as _json
+import time as _time
+import market_breadth as _mb
+
+
+def test_ndx_bars_cover_a_year(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(_mb, "get_ndx_universe", lambda: [{"ticker": "AAPL"}])
+    monkeypatch.setattr(_mb.yf, "download", lambda *a, **k: seen.update(k) or None)
+    _mb.get_ndx_bars.cache_clear()
+    _mb.get_ndx_bars()
+    _mb.get_ndx_bars.cache_clear()
+    assert seen.get("period") == "1y"
+
+
+def test_cap_cache_per_entry_expiry(tmp_path, monkeypatch):
+    f = tmp_path / "caps.json"
+    now = _time.time()
+    f.write_text(_json.dumps({"OLD": [1.0, now - 8 * 86400], "NEW": [2.0, now - 86400], "FLAT": 3.0}))
+    monkeypatch.setattr(_mb, "CAP_CACHE_FILE", f)
+    fetched = []
+
+    class _T:
+        def __init__(self, t):
+            fetched.append(t)
+            self.fast_info = {"marketCap": 9.0}
+    monkeypatch.setattr(_mb.yf, "Ticker", _T)
+    caps = _mb.get_market_caps(["OLD", "NEW", "FLAT"])
+    assert sorted(fetched) == ["FLAT", "OLD"]
+    assert caps == {"OLD": 9.0, "NEW": 2.0, "FLAT": 9.0}
+    stored = _json.loads(f.read_text())
+    assert stored["NEW"][1] == now - 86400        # untouched entry keeps its own timestamp
