@@ -138,11 +138,17 @@ YIELD_YF = {
     "LQD": "LQD",
 }
 
+# Same-day market quotes (FRED's DGS10 posts a day late; DTWEXBGS is the
+# Fed's broad trade-weighted dollar, not ICE DXY).
+MACRO_YF = {
+    "5Y Yield":  "^FVX",
+    "10Y Yield": "^TNX",
+    "DXY":       "DX-Y.NYB",
+}
+
 FRED_SERIES = {
-    "10Y Yield":      "DGS10",
     "2Y Yield":       "DGS2",
     "Fed Funds Rate": "FEDFUNDS",
-    "DXY":            "DTWEXBGS",
 }
 
 DISCLAIMER = (
@@ -241,7 +247,12 @@ def fetch_fred(target_date):
     for label, series in FRED_SERIES.items():
         val, date = fred_latest(series, target_date)
         result[label] = val
+        result[f"{label} date"] = date
         print(f"  {label}: {val} ({date})")
+    if result.get("2Y Yield date"):
+        prev_day = (datetime.strptime(result["2Y Yield date"], "%Y-%m-%d")
+                    - timedelta(days=1)).strftime("%Y-%m-%d")
+        result["2Y Yield prev"], _ = fred_latest("DGS2", prev_day)
     return result
 
 # ---------------------------------------------------------------------------
@@ -634,6 +645,12 @@ def fetch_bars_all(lookback_start, end_date):
         raw[name] = yf_bars_to_dict(df)
         print(f"  {name}: {len(raw[name])} bars")
 
+    print("Fetching 5Y/10Y yields + ICE DXY (yfinance)...")
+    for name, ticker in MACRO_YF.items():
+        df = yf_history(ticker, period="2y")
+        raw[name] = yf_bars_to_dict(df)
+        print(f"  {name}: {len(raw[name])} bars")
+
     print("Fetching HYG/LQD (yfinance)...")
     for name, ticker in YIELD_YF.items():
         df = yf_history(ticker, period="2y")
@@ -667,11 +684,54 @@ def compute_prices_for_date(raw_bars, report_date):
         data[name] = compute_changes(raw_bars.get(name, {}), report_date)
     for name in YIELD_YF:
         data[name] = compute_changes(raw_bars.get(name, {}), report_date)
+    for name in MACRO_YF:
+        data[name] = compute_changes(raw_bars.get(name, {}), report_date)
     return data
 
 # ---------------------------------------------------------------------------
 # Yield curve helpers (2Y from FRED already in macro dict)
 # ---------------------------------------------------------------------------
+
+def bps_change(d, ref_key="prev_close"):
+    """Day change of a yield in basis points; None when either side is missing."""
+    c, r = (d or {}).get("close"), (d or {}).get(ref_key)
+    if c is None or r is None:
+        return None
+    return round((c - r) * 100)
+
+
+def fmt_bps(v):
+    return f"{v:+d} bps" if v is not None else "—"
+
+
+def fmt_yield(v):
+    return f"{v:.2f}%" if v is not None else "—"
+
+
+def two_year_cell(macro, session_date):
+    """2Y from FRED (no same-day free quote); flag its as-of date when stale."""
+    y2, d = macro.get("2Y Yield"), macro.get("2Y Yield date")
+    if y2 is None:
+        return "—"
+    if d and d != session_date:
+        return f"{y2:.2f}% (as of {datetime.strptime(d, '%Y-%m-%d').strftime('%b %-d')})"
+    return f"{y2:.2f}%"
+
+
+def yield_rows(prices, macro, session_date):
+    """Treasury rows for the Open/Close Yield Curve table (4 columns)."""
+    y10 = prices.get("10Y Yield", {})
+    y5 = prices.get("5Y Yield", {})
+    y2, y2p = macro.get("2Y Yield"), macro.get("2Y Yield prev")
+    y2_bps = round((y2 - y2p) * 100) if y2 is not None and y2p is not None else None
+    spread = compute_spread(y10.get("close"), y2)
+    return [
+        f"| 2-Year Treasury Yield | {two_year_cell(macro, session_date)} | {fmt_bps(y2_bps)} | Most Fed-sensitive tenor |",
+        f"| 5-Year Treasury Yield | {fmt_yield(y5.get('close'))} | {fmt_bps(bps_change(y5))} | Medium-term rate path |",
+        f"| 10-Year Treasury Yield | {fmt_yield(y10.get('close'))} | {fmt_bps(bps_change(y10))} | Long-term growth / inflation |",
+        f"| 2Y / 10Y Spread | {fmt_bps(spread)} | — | {cell(spread_signal(spread))} |",
+    ]
+
 
 def compute_spread(y10, y2):
     if y10 is not None and y2 is not None:
@@ -895,10 +955,15 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
     now_et = datetime.now().strftime("%I:%M %p")
 
-    y10  = macro.get("10Y Yield")
+    # Everything except overnight global indices is the prior session's
+    # (Open runs at 9:20 AM; the report date has no close yet).
+    intl_prices = prices
+    prices = prices_prior if prices_prior is not None else prices
+
+    y10  = prices.get("10Y Yield", {}).get("close")
     y2   = macro.get("2Y Yield")
     fed  = macro.get("Fed Funds Rate")
-    dxy  = macro.get("DXY")
+    dxy  = prices.get("DXY", {}).get("close")
     spread_bps = compute_spread(y10, y2)
 
     yield_val = f"{y10:.2f}%" if y10 else ""
@@ -907,11 +972,6 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     dxy_val   = f"{dxy:,.2f}" if dxy else ""
     spread_str = f"{spread_bps:+d} bps" if spread_bps is not None else ""
     spread_sig = spread_signal(spread_bps)
-
-    # Everything except overnight global indices is the prior session's
-    # (Open runs at 9:20 AM; the report date has no close yet).
-    intl_prices = prices
-    prices = prices_prior if prices_prior is not None else prices
 
     hyg = prices.get("HYG", {})
     lqd = prices.get("LQD", {})
@@ -991,9 +1051,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "## Yield Curve & Credit", "",
         "| Indicator | Value | Daily Chg | Signal |",
         "|-----------|-------|-----------|--------|",
-        f"| 2-Year Treasury Yield | {y2_val} | bps | Most Fed-sensitive tenor |",
-        f"| 10-Year Treasury Yield | {yield_val} | bps | Long-term growth / inflation |",
-        f"| 2Y / 10Y Spread | {spread_str} | | {spread_sig} |",
+    ] + yield_rows(prices, macro, prices.get("S&P 500", {}).get("date") or report_date) + [
         f"| HYG (High Yield Corp Bond) | {fmt_price(hyg.get('open'))} | {fmt_pct(hyg.get('daily'))} | Risk appetite proxy |",
         f"| LQD (Inv. Grade Corp Bond) | {fmt_price(lqd.get('open'))} | {fmt_pct(lqd.get('daily'))} | Credit quality gauge |",
     ]
@@ -1090,10 +1148,10 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
     now_et = datetime.now().strftime("%I:%M %p")
 
-    y10  = macro.get("10Y Yield")
+    y10  = prices.get("10Y Yield", {}).get("close")
     y2   = macro.get("2Y Yield")
     fed  = macro.get("Fed Funds Rate")
-    dxy  = macro.get("DXY")
+    dxy  = prices.get("DXY", {}).get("close")
     spread_bps = compute_spread(y10, y2)
 
     yield_val  = f"{y10:.2f}%" if y10 else ""
@@ -1180,9 +1238,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         "## Yield Curve & Credit", "",
         "| Indicator | Value | Daily Chg | Signal |",
         "|-----------|-------|-----------|--------|",
-        f"| 2-Year Treasury Yield | {y2_val} | bps | Most Fed-sensitive tenor |",
-        f"| 10-Year Treasury Yield | {yield_val} | bps | Long-term growth / inflation |",
-        f"| 2Y / 10Y Spread | {spread_str} | | {spread_sig} |",
+    ] + yield_rows(prices, macro, prices.get("S&P 500", {}).get("date") or report_date) + [
         f"| HYG (High Yield Corp Bond) | {fmt_price(hyg.get('close'))} | {fmt_pct(hyg.get('daily'))} | Risk appetite proxy |",
         f"| LQD (Inv. Grade Corp Bond) | {fmt_price(lqd.get('close'))} | {fmt_pct(lqd.get('daily'))} | Credit quality gauge |",
     ]
@@ -1297,11 +1353,13 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
     fri_prices = compute_prices_for_date(raw_bars, friday_str)
     mon_prices = compute_prices_for_date(raw_bars, monday_str)
 
-    y10  = macro_fri.get("10Y Yield")
+    # macro_mon is FRED as of the PRIOR Friday (week-to-date baseline).
+    y10_d = fri_prices.get("10Y Yield", {})
+    y10  = y10_d.get("close")
     y2   = macro_fri.get("2Y Yield")
     fed  = macro_fri.get("Fed Funds Rate")
-    dxy  = macro_fri.get("DXY")
-    y10_mon = macro_mon.get("10Y Yield")
+    dxy  = fri_prices.get("DXY", {}).get("close")
+    y10_mon = y10_d.get("week_ref")
     y2_mon  = macro_mon.get("2Y Yield")
     spread_bps_fri = compute_spread(y10, y2)
     spread_bps_mon = compute_spread(y10_mon, y2_mon)
@@ -1437,27 +1495,25 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
 
     hyg_fri = fri_prices.get("HYG", {})
     lqd_fri = fri_prices.get("LQD", {})
-    hyg_mon = mon_prices.get("HYG", {})
-    lqd_mon = mon_prices.get("LQD", {})
-    y10_val = f"{y10:.2f}%" if y10 else ""
-    y2_val  = f"{y2:.2f}%" if y2 else ""
-    y10_mon_val = f"{y10_mon:.2f}%" if y10_mon else ""
-    y2_mon_val  = f"{y2_mon:.2f}%" if y2_mon else ""
-    spread_fri_str = f"{spread_bps_fri:+d} bps" if spread_bps_fri is not None else ""
-    spread_mon_str = f"{spread_bps_mon:+d} bps" if spread_bps_mon is not None else ""
-    spread_chg = ""
-    if spread_bps_fri is not None and spread_bps_mon is not None:
-        spread_chg = f"{spread_bps_fri - spread_bps_mon:+d} bps"
+    y5_d = fri_prices.get("5Y Yield", {})
+    y10_val = fmt_yield(y10)
+    y10_mon_val = fmt_yield(y10_mon)
+    y2_bps = round((y2 - y2_mon) * 100) if y2 is not None and y2_mon is not None else None
+    spread_bps_fri = compute_spread(y10, y2)
+    spread_bps_mon = compute_spread(y10_mon, y2_mon)
+    spread_chg = (spread_bps_fri - spread_bps_mon
+                  if spread_bps_fri is not None and spread_bps_mon is not None else None)
 
     L += ["", "---", "",
         "## Yield Curve & Credit — Weekly", "",
-        "| Indicator | Mon Open | Fri Close | Weekly Chg | Signal |",
-        "|-----------|----------|-----------|------------|--------|",
-        f"| 2-Year Treasury Yield | {y2_mon_val} | {y2_val} | bps | Fed-sensitive |",
-        f"| 10-Year Treasury Yield | {y10_mon_val} | {y10_val} | bps | Growth / inflation |",
-        f"| 2Y / 10Y Spread | {spread_mon_str} | {spread_fri_str} | {spread_chg} | {spread_signal(spread_bps_fri)} |",
-        f"| HYG (High Yield) | {fmt_price(hyg_mon.get('open'))} | {fmt_price(hyg_fri.get('close'))} | {fmt_pct(pct(hyg_fri.get('close'), hyg_mon.get('open')))} | Risk appetite |",
-        f"| LQD (Inv. Grade) | {fmt_price(lqd_mon.get('open'))} | {fmt_price(lqd_fri.get('close'))} | {fmt_pct(pct(lqd_fri.get('close'), lqd_mon.get('open')))} | Credit quality |",
+        "| Indicator | Prev. Fri Close | Fri Close | Weekly Chg | Signal |",
+        "|-----------|-----------------|-----------|------------|--------|",
+        f"| 2-Year Treasury Yield | {fmt_yield(y2_mon)} | {two_year_cell(macro_fri, friday_str)} | {fmt_bps(y2_bps)} | Fed-sensitive |",
+        f"| 5-Year Treasury Yield | {fmt_yield(y5_d.get('week_ref'))} | {fmt_yield(y5_d.get('close'))} | {fmt_bps(bps_change(y5_d, 'week_ref'))} | Medium-term rate path |",
+        f"| 10-Year Treasury Yield | {y10_mon_val} | {y10_val} | {fmt_bps(bps_change(y10_d, 'week_ref'))} | Growth / inflation |",
+        f"| 2Y / 10Y Spread | {fmt_bps(spread_bps_mon)} | {fmt_bps(spread_bps_fri)} | {fmt_bps(spread_chg)} | {cell(spread_signal(spread_bps_fri))} |",
+        f"| HYG (High Yield) | {fmt_price(hyg_fri.get('week_ref'))} | {fmt_price(hyg_fri.get('close'))} | {fmt_pct(hyg_fri.get('weekly'))} | Risk appetite |",
+        f"| LQD (Inv. Grade) | {fmt_price(lqd_fri.get('week_ref'))} | {fmt_price(lqd_fri.get('close'))} | {fmt_pct(lqd_fri.get('weekly'))} | Credit quality |",
     ]
 
     L += format_weekly_movers_table(
@@ -1526,8 +1582,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "- **Global:**",
         "- **US Policy / Politics:**",
         "- **Energy Markets:**",
-        f"- **Currency (DXY weekly %):**",
-        f"- **Bond Market (10Y Yield — start / end / change):** {y10_mon_val} / {y10_val} / ",
+        f"- **Currency (DXY):** {fmt_price(dxy)} ({fmt_pct(fri_prices.get('DXY', {}).get('weekly'))} week)",
+        f"- **Bond Market (10Y Yield — start / end / change):** {y10_mon_val} / {y10_val} / {fmt_bps(bps_change(y10_d, 'week_ref'))}",
         "- **Credit Markets (HYG, LQD):**",
     ]
 
@@ -1752,7 +1808,8 @@ def main():
                          if is_trading_day(d)]
 
             fg_score, fg_label = fetch_fear_greed(friday_str)
-            macro_mon = fetch_fred(monday_str)
+            prior_friday = (datetime.strptime(monday_str, "%Y-%m-%d") - timedelta(days=3)).strftime("%Y-%m-%d")
+            macro_mon = fetch_fred(prior_friday)  # week-to-date baseline
             macro_fri = fetch_fred(friday_str)
             upgr, downgr = street_view.fetch_analyst_actions(friday_str, start=monday_str)
 

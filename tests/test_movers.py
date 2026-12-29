@@ -128,3 +128,24 @@ def test_open_report_uses_prior_session_prices():
                                 prices_prior=prior)
     assert "7,400.00" in text and "9,999.00" not in text
     assert "## Major Indices — Prior Session" in text
+
+
+# --- Task 3: same-day yields, bps --------------------------------------------
+def test_bps_change():
+    assert gr.bps_change({"close": 5.028, "prev_close": 4.99}) == 4
+    assert gr.bps_change({"close": None}) is None
+    assert gr.bps_change({}) is None
+
+
+def test_yield_rows_no_bare_bps():
+    prices = {"10Y Yield": {"close": 5.03, "prev_close": 4.99, "date": "2026-12-24"},
+              "5Y Yield": {"close": 4.86, "prev_close": 5.00, "date": "2026-12-24"},
+              "DXY": {"close": 98.4, "daily": 0.1}}
+    macro = {"2Y Yield": 4.40, "2Y Yield date": "2026-12-23", "2Y Yield prev": 4.42}
+    text = gr.build_close_report("2026-12-24", prices, macro, [], [], [], [], [], [], [],
+                                 None, "")
+    assert "| 10-Year Treasury Yield | 5.03% | +4 bps |" in text
+    assert "| 5-Year Treasury Yield | 4.86% | -14 bps |" in text
+    assert "as of Dec 23" in text
+    assert "| bps |" not in text
+    assert "98.40" in text
