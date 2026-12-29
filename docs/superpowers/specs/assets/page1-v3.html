@@ -1,0 +1,79 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Page 1 — Scoreboard tiles with Week/YTD</title>
+<style>
+  @page { size: Letter; margin: 0.5in; }
+  body { margin:0; color:#1B2A44; font-family: Georgia, serif; }
+  .kick { font: 600 9.5px/1 -apple-system, Helvetica, sans-serif; letter-spacing:.14em; color:#B08A3E; text-transform:uppercase; }
+  .ttl { font-size:26px; margin:6px 0 3px; }
+  .meta { font: 11px -apple-system, Helvetica, sans-serif; color:#7C8AA0; }
+  .badge { display:inline-block; font:600 9.5px -apple-system,sans-serif; background:#EEF1F6; color:#4A5A75; padding:2px 8px; border-radius:9px; margin-left:6px; }
+  .rule { border-top:2px solid #B08A3E; margin:10px 0 14px; }
+  .sec { font: 700 10px -apple-system, Helvetica, sans-serif; letter-spacing:.12em; text-transform:uppercase; color:#4A5A75; margin:18px 0 7px; }
+  .up { color:#1E7B4A; } .dn { color:#B3261E; } .flat { color:#7C8AA0; }
+  .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  .tile { border:1px solid #DDE2EA; border-radius:7px; padding:10px 11px 9px; }
+  .tile .n { font:600 9.5px -apple-system,sans-serif; color:#7C8AA0; text-transform:uppercase; letter-spacing:.06em; }
+  .tile .v { font: 600 19px Menlo, monospace; margin:4px 0 1px; }
+  .tile .c { font: 600 13px Menlo, monospace; }
+  .tile .sub { display:flex; justify-content:space-between; border-top:1px solid #EEF0F4; margin-top:7px; padding-top:5px; font: 10.5px Menlo, monospace; }
+  .tile .sub span b { font:600 8.5px -apple-system,sans-serif; color:#7C8AA0; text-transform:uppercase; margin-right:4px; }
+  .strip { display:flex; flex-wrap:wrap; gap:6px 18px; background:#F4F6FA; border-radius:6px; padding:8px 11px; margin:0 0 10px; font: 11px Menlo, monospace; }
+  .strip b { font-family:-apple-system, sans-serif; font-weight:600; color:#4A5A75; margin-right:4px; }
+  .tone { background:#F7F4EC; border-left:3px solid #B08A3E; padding:10px 13px; border-radius:4px; }
+  .pill { display:inline-block; font:600 10px -apple-system,sans-serif; background:#EBDDB8; color:#6B5320; padding:3px 9px; border-radius:10px; }
+  .thesis { font-style:italic; font-size:15px; line-height:1.4; margin:8px 0 6px; }
+  ul.b { margin:4px 0 0 17px; padding:0; } ul.b li { margin:3px 0; font: 11.5px/1.45 -apple-system,sans-serif; }
+  .hl { font: 12px/1.4 -apple-system,sans-serif; padding:7px 0; border-bottom:1px solid #EEF0F4; display:flex; gap:8px; }
+  .src { flex:none; font:600 8.5px -apple-system,sans-serif; color:#fff; background:#4A5A75; padding:2px 6px; border-radius:3px; height:13px; line-height:13px; margin-top:1px; }
+  .src.mw { background:#7A5A2E; }
+  .note { margin-top:22px; font: 10px -apple-system,sans-serif; color:#9AA5B5; border-top:1px dashed #DDE2EA; padding-top:8px; }
+</style></head><body>
+
+<div class="kick">GlobalMarkets Investor</div>
+<div class="ttl">Market Close Report: Thursday, December 24, 2026</div>
+<div class="meta">Generated 4:30 PM ET <span class="badge">Early close: 1:00 PM ET</span></div>
+<div class="rule"></div>
+
+<div class="strip">
+  <span><b>5Y</b>4.86%</span>
+  <span><b>10Y</b>5.03%</span>
+  <span><b>Oil</b>$80.93 <span class="dn">−0.44%</span></span>
+  <span><b>Gold</b>$3,647 <span class="up">+0.78%</span></span>
+  <span><b>Silver</b>$42.42 <span class="up">+2.32%</span></span>
+  <span><b>Bitcoin</b>$49,188 <span class="up">+4.66%</span></span>
+  <span><b>Ethereum</b>$1,560 <span class="up">+2.35%</span></span>
+  <span><b>VIX</b>14.82 <span class="dn">−5.48%</span></span>
+  <span><b>Dollar (DXY)</b>125.37</span>
+</div>
+<div class="tiles">
+  <div class="tile"><div class="n">S&amp;P 500</div><div class="v">7,430.93</div><div class="c up">+0.71%</div>
+    <div class="sub"><span><b>Week</b><span class="up">+1.78%</span></span><span><b>YTD</b><span class="up">+8.55%</span></span></div></div>
+  <div class="tile"><div class="n">Nasdaq</div><div class="v">25,187.15</div><div class="c up">+0.63%</div>
+    <div class="sub"><span><b>Week</b><span class="up">+1.20%</span></span><span><b>YTD</b><span class="up">+8.37%</span></span></div></div>
+  <div class="tile"><div class="n">Dow</div><div class="v">50,539.15</div><div class="c up">+0.86%</div>
+    <div class="sub"><span><b>Week</b><span class="up">+1.95%</span></span><span><b>YTD</b><span class="up">+5.15%</span></span></div></div>
+  <div class="tile"><div class="n">Russell 2000</div><div class="v">2,701.40</div><div class="c up">+0.47%</div>
+    <div class="sub"><span><b>Week</b><span class="up">+0.53%</span></span><span><b>YTD</b><span class="up">+8.84%</span></span></div></div>
+</div>
+
+
+
+<div class="sec">Market Tone</div>
+<div class="tone"><span class="pill">Cautiously Bullish</span>
+  <div class="thesis">All four major indices closed higher in a holiday-shortened Christmas Eve session, with the Dow leading at +0.86% on light volume.</div>
+  <ul class="b">
+    <li>Breadth was broad: 444 S&amp;P 500 stocks rose and 59 fell.</li>
+    <li>Bitcoin jumped 4.7% to $49,188, leading risk assets.</li>
+    <li>VIX fell 5.5% to 14.8, showing little demand for protection into the holiday.</li>
+    <li>The 10-year yield held at 5.03%, keeping rate-sensitive sectors in check.</li>
+  </ul>
+</div>
+
+<div class="sec">Top Headlines</div>
+<div class="hl"><span class="src">CNBC</span><span>Core inflation accelerated to a three-year high, Fed's preferred measure shows</span></div>
+<div class="hl"><span class="src">CNBC</span><span>Japan raises rates to fresh 31-year high as core inflation surges to highest in a year</span></div>
+<div class="hl"><span class="src">CNBC</span><span>Trump could hike tariffs on Canadian vehicles and auto parts to 50% on Jan. 1</span></div>
+<div class="hl"><span class="src">CNBC</span><span>China's record-low bond yields are stoking worries of a Japan-style stagnation</span></div>
+<div class="hl"><span class="src mw">MW</span><span>Weaponized AI makes cybersecurity a top play in 2027, says early Airbnb investor</span></div>
+
+<div class="note">Sample page. Index, commodity, crypto, VIX and yield figures (incl. 5Y, silver, Ethereum) are real Dec 24, 2026 closes. Week = change from the prior Friday's close. Headlines are real recent CNBC/MarketWatch headlines used to show the layout (the live report shows only headlines from that session). Market Tone text is illustrative.</div>
+</body></html>
