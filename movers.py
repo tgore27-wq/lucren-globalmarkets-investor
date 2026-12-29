@@ -31,11 +31,18 @@ def daily_changes(bars, universe, as_of, week_start=None):
     target = pd.Timestamp(as_of)
     monday = pd.Timestamp(week_start) if week_start else None
     info = {u["ticker"]: u for u in universe}
+    # The session being reported: the latest bar date on/before as_of across
+    # the whole frame. A ticker whose own last close is older (halt, late
+    # print) is skipped rather than ranked on a previous day's move.
+    session_dates = bars.index[bars.index <= target]
+    if len(session_dates) == 0:
+        return []
+    session = session_dates.max()
     out = []
     for ticker in sorted({t for t, _ in bars.columns}):
         closes = _series(bars, ticker, "Close")
         closes = closes[closes.index <= target]
-        if len(closes) < 2:
+        if len(closes) < 2 or closes.index[-1] != session:
             continue
         last = float(closes.iloc[-1])
         ref = float(closes.iloc[-2])
@@ -76,7 +83,7 @@ def rank_movers(changes, n=5):
 
 
 ET = "America/New_York"
-SESSION_WINDOWS = {"pre": ("04:00", "09:29"), "post": ("16:00", "19:59")}
+SESSION_WINDOWS = {"pre": ("04:00", "09:29"), "post": ("16:00", "16:19")}  # post matches the 4:20 PM label
 MAX_INTRADAY_AGE_DAYS = 55  # yfinance keeps ~60 days of 5m bars
 
 
@@ -139,7 +146,7 @@ def fetch_extended_movers(session, report_date, n=5):
             if session == "pre":
                 c = c[c.index < target]       # prior session's close
             else:
-                c = c[c.index <= target]      # the report date's close
+                c = c[c.index == target]      # must be the report date's own close
             if not c.empty:
                 prev_close[u["ticker"]] = float(c.iloc[-1])
         nxt = (pd.Timestamp(report_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")

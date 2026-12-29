@@ -62,6 +62,17 @@ def _window_start(report_date, trading_days):
     return d
 
 
+import functools
+
+
+@functools.lru_cache(maxsize=None)
+def _upgrades_frame(ticker):
+    """Per-ticker rating history; date-independent, so fetched once per
+    process even when many report dates are generated."""
+    import yfinance as yf
+    return yf.Ticker(ticker).upgrades_downgrades
+
+
 def fetch_analyst_actions(report_date, max_age_trading_days=2, start=None):
     """Upgrades/downgrades across the S&P 500 dated within the last
     max_age_trading_days sessions (or from `start` if given), largest market
@@ -73,15 +84,20 @@ def fetch_analyst_actions(report_date, max_age_trading_days=2, start=None):
     try:
         universe = market_breadth.get_sp500_universe()
 
+        failed = []
+
         def one(u):
             try:
-                df = yf.Ticker(u["ticker"]).upgrades_downgrades
+                df = _upgrades_frame(u["ticker"])
                 return parse_rating_actions(df, u["ticker"], u["company"], start, report_date)
             except Exception:
+                failed.append(u["ticker"])
                 return []
 
         with ThreadPoolExecutor(8) as ex:
             actions = [a for rows in ex.map(one, universe) for a in rows]
+        if failed:
+            print(f"  [analyst actions] {len(failed)} tickers failed to fetch")
         up, down = classify_actions(actions)
         if up or down:
             caps = market_breadth.get_market_caps(sorted({a["ticker"] for a in up + down}))
@@ -117,8 +133,13 @@ def consensus_from(recommendations, price_targets):
         return None
 
 
+_CONSENSUS = {}
+
+
 def fetch_consensus(tickers):
-    """{ticker: consensus} via yfinance (8 threads). Failures are omitted."""
+    """{ticker: consensus} via yfinance (8 threads), memoized per process
+    (consensus is current-only, so it never differs between report dates).
+    Failures are omitted and counted in the log."""
     import yfinance as yf
 
     def one(t):
@@ -128,8 +149,15 @@ def fetch_consensus(tickers):
         except Exception:
             return t, None
 
+    wanted = list(dict.fromkeys(tickers))
+    todo = [t for t in wanted if t not in _CONSENSUS]
     with ThreadPoolExecutor(8) as ex:
-        return {t: c for t, c in ex.map(one, list(dict.fromkeys(tickers))) if c}
+        for t, c in ex.map(one, todo):
+            _CONSENSUS[t] = c
+    missing = sum(1 for t in todo if not _CONSENSUS.get(t))
+    if missing:
+        print(f"  [consensus] no data for {missing}/{len(todo)} tickers")
+    return {t: _CONSENSUS[t] for t in wanted if _CONSENSUS.get(t)}
 
 
 def top_sectors(etf_pct, changes, n=3, per=3):
@@ -166,10 +194,17 @@ def build_blocks(sp_g, sp_l, ndx_changes, sectors, megacaps, changes_by_ticker):
     return blocks
 
 
-def format_street_view(blocks, consensus, as_of_fetch, title):
+def format_street_view(blocks, consensus, as_of_fetch, title, stale=False):
+    """stale=True (a past report date): consensus is current-only, so the
+    consensus/target/upside cells are '—' rather than another date's data."""
     from generate_report import cell, fmt_pct
-    L = [f"## {title}", "",
-         f"Wall Street consensus as of {as_of_fetch}. Source: analyst ratings via Yahoo Finance."]
+    if stale:
+        consensus = {}
+        note = ("Wall Street consensus is current-only and not available for past "
+                "report dates; moves shown are for the report date.")
+    else:
+        note = f"Wall Street consensus as of {as_of_fetch}. Source: analyst ratings via Yahoo Finance."
+    L = [f"## {title}", "", note]
     for block, ms in blocks:
         L += ["", f"### {block}",
               "| Ticker | Company | Move | Consensus | Avg Target | Upside |",

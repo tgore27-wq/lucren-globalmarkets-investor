@@ -73,7 +73,8 @@ def test_rank_extended_pre_window():
 
 
 def test_rank_extended_post_window():
-    df = _intraday({"2026-12-28 15:55": {"AAA": 100}, "2026-12-28 17:00": {"AAA": 90}})
+    df = _intraday({"2026-12-28 15:55": {"AAA": 100}, "2026-12-28 16:10": {"AAA": 90},
+                    "2026-12-28 17:00": {"AAA": 50}})  # 17:00 is past the 4:20 PM label
     g, l = movers.rank_extended(df, {"AAA": 100}, _uni(["AAA"]), "post", "2026-12-28", n=1)
     assert l == [] or l[0]["ticker"] == "AAA"
     assert round((g + l)[0]["pct"], 2) == -10.0

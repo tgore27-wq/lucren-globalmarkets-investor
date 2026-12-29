@@ -24,6 +24,7 @@ Usage:
 """
 
 import argparse
+import functools
 import os
 import sys
 import time
@@ -412,32 +413,55 @@ def fetch_earnings_calendar(report_date):
 # CNN Fear & Greed
 # ---------------------------------------------------------------------------
 
-def fetch_fear_greed():
-    print("Fetching CNN Fear & Greed...")
+_FG_DATA = None
+
+
+def pick_fear_greed(data, report_date, today=None):
+    """(score, label) for report_date from CNN's graphdata payload. Today
+    uses the live reading; past dates use that day's historical entry, or
+    (None, "") when CNN has none (never another day's value)."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
     try:
-        r = requests.get(
-            "https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
-            headers={
-                "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                               "AppleWebKit/537.36 (KHTML, like Gecko) "
-                               "Chrome/131.0.0.0 Safari/537.36"),
-                "Accept": "application/json, text/plain, */*",
-                "Referer": "https://www.cnn.com/",
-                "Origin": "https://www.cnn.com",
-            },
-            timeout=10
-        )
-        data = r.json()
-        fg = data.get("fear_and_greed", {})
-        score  = fg.get("score", "")
-        rating = fg.get("rating", "")
-        label  = rating.replace("_", " ").title() if rating else ""
-        score_int = round(float(score)) if score else None
-        print(f"  Fear & Greed: {score_int} — {label}")
-        return score_int, label
-    except Exception as e:
-        print(f"  [CNN F&G error]: {e}")
+        if report_date == today:
+            fg = data.get("fear_and_greed", {})
+            score, rating = fg.get("score"), fg.get("rating", "")
+        else:
+            score = rating = None
+            for pt in data.get("fear_and_greed_historical", {}).get("data", []):
+                day = datetime.fromtimestamp(pt["x"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+                if day == report_date:
+                    score, rating = pt.get("y"), pt.get("rating", "")
+        if score in (None, ""):
+            return None, ""
+        return round(float(score)), (rating or "").replace("_", " ").title()
+    except Exception:
         return None, ""
+
+
+def fetch_fear_greed(report_date):
+    """CNN Fear & Greed for report_date (one request per process)."""
+    global _FG_DATA
+    print("Fetching CNN Fear & Greed...")
+    if _FG_DATA is None:
+        try:
+            r = requests.get(
+                "https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
+                headers={
+                    "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                   "Chrome/131.0.0.0 Safari/537.36"),
+                    "Accept": "application/json, text/plain, */*",
+                    "Referer": "https://www.cnn.com/",
+                    "Origin": "https://www.cnn.com",
+                },
+                timeout=10)
+            _FG_DATA = r.json()
+        except Exception as e:
+            print(f"  [CNN F&G error]: {e}")
+            _FG_DATA = {}
+    score, label = pick_fear_greed(_FG_DATA, report_date)
+    print(f"  Fear & Greed ({report_date}): {score} — {label}")
+    return score, label
 
 # ---------------------------------------------------------------------------
 # Calculation helpers
@@ -1245,14 +1269,14 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         "| Rank | Ticker | Company | Close | Daily % | Volume vs Avg | Catalyst |",
         "|------|--------|---------|-------|---------|---------------|---------|",
     ]
-    L += gainer_loser_rows(gainers, True)
+    L += gainer_loser_rows(gainers, True) if is_session(report_date) else closed_market_rows(7)
 
     L += ["", "---", "",
         "## Top Losers (S&P 500)", "",
         "| Rank | Ticker | Company | Close | Daily % | Volume vs Avg | Catalyst |",
         "|------|--------|---------|-------|---------|---------------|---------|",
     ]
-    L += gainer_loser_rows(losers, False)
+    L += gainer_loser_rows(losers, False) if is_session(report_date) else closed_market_rows(7)
 
     L += street or []
     L += analyst_section("## Analyst Actions — Today", upgrades, downgrades)
@@ -1630,6 +1654,26 @@ TRADING_DAYS_2026_JUN = [
     "2026-06-22","2026-06-23","2026-06-24","2026-06-25","2026-06-26",
 ]
 
+def closed_market_rows(ncols):
+    """A single row for per-company tables on a day with no US session."""
+    return ["| — | Market closed — no US session |" + " — |" * (ncols - 2)]
+
+
+def consensus_is_stale(as_of, today=None, max_sessions=3):
+    """True when as_of is more than max_sessions trading sessions before
+    today: current-only consensus would then be another date's data."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    d = today
+    for _ in range(max_sessions):
+        d = prev_session(d)
+    return as_of < d
+
+
+@functools.lru_cache(maxsize=1)
+def _etf_bars():
+    return yf.download(list(ETFS), period="1y", progress=False, threads=True, group_by="ticker")
+
+
 def street_view_lines(as_of, title, week_start=None):
     """Street View section for the session (or week) ending as_of. Never
     raises: on failure returns a one-line 'not available' section."""
@@ -1642,19 +1686,20 @@ def street_view_lines(as_of, title, week_start=None):
         ndx_changes = movers.daily_changes(market_breadth.get_ndx_bars(),
                                            market_breadth.get_ndx_universe(),
                                            as_of, week_start=week_start)
-        etf_bars = yf.download(list(ETFS), period="3mo", progress=False,
-                               threads=True, group_by="ticker")
+        etf_bars = _etf_bars()
         etf_pct = {m["ticker"]: m["pct"] for m in
                    movers.daily_changes(etf_bars, [], as_of, week_start=week_start)}
         sectors = street_view.top_sectors(etf_pct, sp_changes)
         mega = market_breadth.top_by_market_cap(10)
         blocks = street_view.build_blocks(sp_g, sp_l, ndx_changes, sectors, mega,
                                           {m["ticker"]: m for m in sp_changes})
-        consensus = street_view.fetch_consensus([m["ticker"] for _, ms in blocks for m in ms])
+        stale = consensus_is_stale(as_of)
+        consensus = {} if stale else street_view.fetch_consensus(
+            [m["ticker"] for _, ms in blocks for m in ms])
         print(f"  {sum(len(ms) for _, ms in blocks)} rows, consensus for {len(consensus)}; "
               f"top sectors {[x['etf'] for x in sectors]}")
         return ["", "---", ""] + street_view.format_street_view(
-            blocks, consensus, datetime.now().strftime("%Y-%m-%d"), title)
+            blocks, consensus, datetime.now().strftime("%Y-%m-%d"), title, stale=stale)
     except Exception as e:
         print(f"  [street view] failed: {e}")
         return ["", "---", "", f"## {title}", "", "Street View data not available."]
@@ -1707,8 +1752,6 @@ def main():
           f"AV={'✓' if AV_KEY else '✗'}  "
           f"FRED={'✓' if FRED_KEY else '✗'}\n")
 
-    # Fear & Greed (current — best we can do for historical is current value)
-    fg_score, fg_label = fetch_fear_greed()
 
 
     if len(dates) > 1 or report_type in ("weekly", "all"):
@@ -1733,6 +1776,7 @@ def main():
             day_name = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
             print(f"\n--- {report_date} ({day_name}) ---")
 
+            fg_score, fg_label = fetch_fear_greed(report_date)
             prices  = get_prices(report_date)
             macro   = fetch_fred(report_date)
             upgr, downgr = street_view.fetch_analyst_actions(report_date)
@@ -1748,7 +1792,8 @@ def main():
                                             breadth=breadth,
                                             street=street_view_lines(
                                                 prev_session(report_date),
-                                                "Street View — How Wall Street Sees Yesterday's Movers"))
+                                                "Street View — How Wall Street Sees the Last Session's Movers "
+                                                f"({datetime.strptime(prev_session(report_date), '%Y-%m-%d').strftime('%a %b %-d')})"))
                 out = REPORTS_DIR / "Open" / f"Open_{fdate}.md"
                 out.write_text(content)
                 print(f"  ✓ Open  → {out}")
@@ -1764,9 +1809,9 @@ def main():
                                              gainers, losers, ah_g, ah_l,
                                              upgr, downgr, econ, fg_score, fg_label,
                                              breadth=breadth,
-                                             street=street_view_lines(
-                                                 report_date if is_session(report_date) else prev_session(report_date),
-                                                 "Street View — How Wall Street Sees Today's Movers"))
+                                             street=(street_view_lines(
+                                                 report_date, "Street View — How Wall Street Sees Today's Movers")
+                                                 if is_session(report_date) else None))
                 out = REPORTS_DIR / "Close" / f"Close_{fdate}.md"
                 out.write_text(content)
                 print(f"  ✓ Close → {out}")
@@ -1789,6 +1834,7 @@ def main():
             econ_week = [(d, fetch_economic_calendar(d)) for d in week_dates
                          if is_trading_day(d)]
 
+            fg_score, fg_label = fetch_fear_greed(friday_str)
             macro_mon = fetch_fred(monday_str)
             macro_fri = fetch_fred(friday_str)
             upgr, downgr = street_view.fetch_analyst_actions(friday_str, start=monday_str)
