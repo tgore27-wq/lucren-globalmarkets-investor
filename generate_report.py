@@ -217,6 +217,14 @@ def yf_history(ticker, period="1y"):
         return None
 
 
+def week_high_low(bars, monday, friday):
+    """(max high, min low) over bars dated monday..friday; None if absent."""
+    wk = [b for d, b in bars.items() if monday <= d <= friday and "h" in b]
+    if not wk:
+        return None, None
+    return max(b["h"] for b in wk), min(b["l"] for b in wk)
+
+
 def yf_bars_to_dict(df):
     result = {}
     if df is None or df.empty:
@@ -224,7 +232,9 @@ def yf_bars_to_dict(df):
     for idx, row in df.iterrows():
         d = idx.strftime("%Y-%m-%d")
         result[d] = {"o": round(float(row["Open"]), 4),
-                     "c": round(float(row["Close"]), 4)}
+                     "c": round(float(row["Close"]), 4),
+                     "h": round(float(row["High"]), 4),
+                     "l": round(float(row["Low"]), 4)}
     return result
 
 # ---------------------------------------------------------------------------
@@ -299,6 +309,15 @@ def _load_ff_calendar():
 def fetch_economic_calendar(target_date):
     print("Fetching economic calendar (Forex Factory)...")
     all_events = _load_ff_calendar()
+    # Forex Factory serves the current week (Sun-Sat) only: outside it the
+    # answer is "unknown" (None), not "no releases" ([]).
+    dates = sorted(e.get("date", "")[:10] for e in all_events if e.get("date"))
+    if not dates:
+        return None
+    first = datetime.strptime(dates[0], "%Y-%m-%d")
+    sunday = first - timedelta(days=(first.weekday() + 1) % 7)
+    if not (sunday.strftime("%Y-%m-%d") <= target_date <= (sunday + timedelta(days=6)).strftime("%Y-%m-%d")):
+        return None
     filtered = []
     for e in all_events:
         raw_date = e.get("date", "")
@@ -500,13 +519,13 @@ def cell(v):
 
 def fmt_pct(val):
     if val is None:
-        return ""
+        return "—"
     sign = "+" if val >= 0 else ""
     return f"{sign}{val:.2f}%"
 
 def fmt_price(val, decimals=2):
     if val is None:
-        return ""
+        return "—"
     return f"{val:,.{decimals}f}"
 
 def format_breadth_table(breadth, header="## Market Breadth"):
@@ -840,6 +859,9 @@ def analyst_section(title, upgrades, downgrades):
     return L
 
 def econ_rows(events, include_actual=False):
+    if events is None:
+        return ["| — | Calendar not available for this date | — | — | — | — | — |" if include_actual
+                else "| — | Calendar not available for this date | — | — | — |"]
     rows = []
     for e in events:
         t      = e.get("time", "")
@@ -857,15 +879,13 @@ def econ_rows(events, include_actual=False):
                     beat_miss = "Beat" if a > f else ("Miss" if a < f else "In Line")
                 except Exception:
                     pass
-            rows.append(f"| {t} | {name} | {actual} | {est} | {prev} | {beat_miss} | |")
+            rows.append(f"| {cell(t)} | {cell(name)} | {cell(actual)} | {cell(est)} | {cell(prev)} "
+                        f"| {cell(beat_miss)} | |")   # Market Reaction: Claude's
         else:
-            rows.append(f"| {t} | {name} | {est} | {prev} | {impact} |")
-    if include_actual:
-        while len(rows) < 3:
-            rows.append("| | | | | | | |")
-    else:
-        while len(rows) < 3:
-            rows.append("| | | | | High / Med / Low |")
+            rows.append(f"| {cell(t)} | {cell(name)} | {cell(est)} | {cell(prev)} | {cell(impact)} |")
+    if not rows:
+        rows.append("| — | No scheduled US releases | — | — | — | — | — |" if include_actual
+                    else "| — | No scheduled US releases | — | — | — |")
     return rows
 
 def mover_rows(items):
@@ -875,6 +895,13 @@ def mover_rows(items):
     while len(rows) < 3:
         rows.append("| — | — | — | — |")
     return rows
+
+def term_structure_signal(spread):
+    if spread is None:
+        return "—"
+    return ("Backwardation = short-term fear spike" if spread > 0
+            else "Contango = calm near term")
+
 
 def vix_signal(val):
     if val is None:
@@ -1222,10 +1249,10 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "| Indicator | Value | Signal |",
         "|-----------|-------|--------|",
         f"| VIX (30-day implied vol) | {fmt_price(vix_val)} | {vix_signal(vix_val)} |",
-        f"| VIX9D (9-day implied vol) | {fmt_price(vix9_val)} | |",
-        f"| VIX9D vs VIX Spread | {fmt_price(vix_spread)} | {'Backwardation = short-term fear spike' if vix_spread and vix_spread > 0 else ''} |",
-        "| Equity Put/Call Ratio | | Elevated > 1.1 (bearish), Low < 0.7 (complacent) |",
-        "| Total Put/Call Ratio | | |",
+        f"| VIX9D (9-day implied vol) | {fmt_price(vix9_val)} | Near-term implied vol |",
+        f"| VIX9D vs VIX Spread | {fmt_price(vix_spread)} | {term_structure_signal(vix_spread)} |",
+        "| Equity Put/Call Ratio | — | No free data source |",
+        "| Total Put/Call Ratio | — | No free data source |",
     ]
 
     L += format_breadth_table(breadth)
@@ -1412,11 +1439,11 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         "## Volatility & Options Sentiment", "",
         "| Indicator | Value | Change | Signal |",
         "|-----------|-------|--------|--------|",
-        f"| VIX Close (30-day implied vol) | {fmt_price(vix_val)} | | {vix_signal(vix_val)} |",
-        f"| VIX9D Close (9-day implied vol) | {fmt_price(vix9_val)} | | |",
-        f"| VIX9D vs VIX Spread | {fmt_price(vix_spread)} | | {'Backwardation = fear spike' if vix_spread and vix_spread > 0 else ''} |",
-        "| Equity Put/Call Ratio (close) | | | Elevated > 1.1 (fear), Low < 0.7 (complacency) |",
-        "| Total Put/Call Ratio (close) | | | |",
+        f"| VIX Close (30-day implied vol) | {fmt_price(vix_val)} | {fmt_pct(vix.get('daily'))} | {cell(vix_signal(vix_val))} |",
+        f"| VIX9D Close (9-day implied vol) | {fmt_price(vix9_val)} | {fmt_pct(vix9.get('daily'))} | Near-term implied vol |",
+        f"| VIX9D vs VIX Spread | {fmt_price(vix_spread)} | — | {term_structure_signal(vix_spread)} |",
+        "| Equity Put/Call Ratio (close) | — | — | No free data source |",
+        "| Total Put/Call Ratio (close) | — | — | No free data source |",
     ]
 
     L += format_breadth_table(breadth)
@@ -1669,15 +1696,17 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
     vix9_mon = mon_prices.get("VIX9D", {})
     vix_fri_val  = vix_fri.get("close")
     vix9_fri_val = vix9_fri.get("close")
-    vix_mon_val  = vix_mon.get("open")
-    vix9_mon_val = vix9_mon.get("open")
+    vix_mon_val  = vix_fri.get("week_ref")     # prior Friday close (week-to-date)
+    vix9_mon_val = vix9_fri.get("week_ref")
+    vix_hi, vix_lo = week_high_low(raw_bars.get("VIX", {}), monday_str, friday_str)
+    vix9_hi, vix9_lo = week_high_low(raw_bars.get("VIX9D", {}), monday_str, friday_str)
 
     L += ["", "---", "",
         "## Volatility & Options — Weekly", "",
-        "| Indicator | Mon Open | Fri Close | Weekly Chg | Week High | Week Low |",
-        "|-----------|----------|-----------|------------|-----------|---------|",
-        f"| VIX (30-day) | {fmt_price(vix_mon_val)} | {fmt_price(vix_fri_val)} | {fmt_pct(pct(vix_fri_val, vix_mon_val)) if vix_fri_val and vix_mon_val else ''} | | |",
-        f"| VIX9D (9-day) | {fmt_price(vix9_mon_val)} | {fmt_price(vix9_fri_val)} | {fmt_pct(pct(vix9_fri_val, vix9_mon_val)) if vix9_fri_val and vix9_mon_val else ''} | | |",
+        "| Indicator | Prev. Fri Close | Fri Close | Weekly Chg | Week High | Week Low |",
+        "|-----------|-----------------|-----------|------------|-----------|----------|",
+        f"| VIX (30-day) | {fmt_price(vix_mon_val)} | {fmt_price(vix_fri_val)} | {fmt_pct(vix_fri.get('weekly'))} | {fmt_price(vix_hi)} | {fmt_price(vix_lo)} |",
+        f"| VIX9D (9-day) | {fmt_price(vix9_mon_val)} | {fmt_price(vix9_fri_val)} | {fmt_pct(vix9_fri.get('weekly'))} | {fmt_price(vix9_hi)} | {fmt_price(vix9_lo)} |",
         "",
         "**Put/Call ratio trend this week:**",
         "**Volatility interpretation:**",
@@ -1723,8 +1752,13 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "| Day | Event | Actual | Forecast | Previous | Beat / Miss | Market Reaction |",
         "|-----|-------|--------|----------|----------|-------------|----------------|",
     ]
-    if econ_week_events:
-        for day_str, day_events in econ_week_events:
+    known = [(d, ev) for d, ev in econ_week_events if ev is not None]
+    if not known:
+        L.append("| — | Calendar not available for this week | — | — | — | — | — |")
+    elif not any(ev for _, ev in known):
+        L.append("| — | No scheduled US releases | — | — | — | — | — |")
+    else:
+        for day_str, day_events in known:
             day_label = datetime.strptime(day_str, "%Y-%m-%d").strftime("%a")
             for e in day_events:
                 actual = e.get("actual", "")
@@ -1738,10 +1772,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                         beat_miss = "Beat" if a > f else ("Miss" if a < f else "In Line")
                     except Exception:
                         pass
-                L.append(f"| {day_label} | {e.get('event','')} | {actual} | {est} | {prev} | {beat_miss} | |")
-    else:
-        for day_label in day_names:
-            L.append(f"| {day_label} | | | | | | |")
+                L.append(f"| {day_label} | {cell(e.get('event'))} | {cell(actual)} | {cell(est)} "
+                         f"| {cell(prev)} | {cell(beat_miss)} | |")   # Market Reaction: Claude's
 
     fed_val = f"{fed:.2f}%" if fed else ""
 
@@ -1783,11 +1815,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "## Next Week — Economic Calendar Preview", "",
         "| Day | Event | Forecast | Previous | Importance |",
         "|-----|-------|----------|----------|------------|",
-        "| Mon | | | | High / Med / Low |",
-        "| Tue | | | | |",
-        "| Wed | | | | |",
-        "| Thu | | | | |",
-        "| Fri | | | | |",
+        "| — | Not published yet (the free calendar posts next week's events when the week begins) | — | — | — |",
         "",
         "**Key earnings next week:**",
         "**Key Fed speakers next week:**",
