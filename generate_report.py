@@ -42,6 +42,7 @@ import report_layout
 import glance
 import news_feeds
 import earnings_results
+import fedwatch
 import global_markets
 
 # ---------------------------------------------------------------------------
@@ -1068,6 +1069,55 @@ def earnings_results_lines(kind, report_date, title, sp_changes=None):
         return earnings_results_section([], title, {}, {})
 
 
+# FOMC policy-decision dates (second day of each meeting), verified 2026-12-29
+# against https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+FOMC_MEETINGS = [
+    "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
+    "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+    "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+    "2027-07-28", "2027-09-15", "2027-10-27", "2027-11-17",
+]
+
+
+def next_fomc(as_of):
+    nxt = next((m for m in FOMC_MEETINGS if m > as_of), None)
+    if not nxt:
+        return ""
+    d = datetime.strptime(nxt, "%Y-%m-%d")
+    return f"{(d - timedelta(days=1)).strftime('%b %-d')}–{d.strftime('%-d, %Y')}"
+
+
+def fed_odds_section(path):
+    out = ["## Fed Watch — Market-Implied Odds", "",
+           "| Meeting | Implied Rate | Odds |", "|---------|--------------|------|"]
+    for p in path:
+        odds = " · ".join(f"{k} {v}%" for k, v in
+                          sorted(p["odds"].items(), key=lambda kv: -kv[1]))
+        out.append(f"| {_short(p['meeting'])[4:]} | {p['expected_rate']:.2f}% | {odds} |")
+    if not path:
+        out.append("| — | Not available for this date | — |")
+    out += ["", "Market-implied, from fed funds futures (CME method). Not CME FedWatch data.",
+            "", "---", ""]
+    return out
+
+
+def fed_odds_lines(as_of):
+    """Fed odds section as of a session date (backfill-safe: futures and
+    FRED values are the ones on/before as_of)."""
+    try:
+        futures = fedwatch.fetch_futures(
+            FOMC_MEETINGS, as_of, lambda s: yf_bars_to_dict(yf_history(s, period="2y")))
+        eff, _ = fred_latest("DFF", as_of)
+        path = fedwatch.implied_path(FOMC_MEETINGS, futures, eff, as_of) if eff else []
+        for p in path:
+            p["odds"] = fedwatch.distribution(p["expected_rate"], eff)
+        print(f"  fed odds as of {as_of}: {[(p['meeting'], p['odds']) for p in path]}")
+        return fed_odds_section(path)
+    except Exception as e:
+        print(f"  [fed odds] failed: {e}")
+        return fed_odds_section([])
+
+
 def finish_report(L, kind, footer):
     """Reorder sections into reader order, then append disclaimer + footer."""
     body = report_layout.reorder("\n".join(L), kind)
@@ -1078,7 +1128,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
                       earnings=None, breadth=None, street=None, prices_prior=None,
                       futures=None, futures_prev=None, headlines=None, unusual=None,
-                      earnings_res=None):
+                      earnings_res=None, fed_odds=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1205,11 +1255,11 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 
     L += ["", "---", "",
         "## Fed Watch", "",
-        f"- **Next FOMC Meeting:**",
+        f"- **Next FOMC Meeting:** {next_fomc(report_date)}",
         f"- **Current Fed Funds Rate:** {fed_val}",
         f"- **Overnight Fed Commentary:**",
-        f"- **Rate Change Probability (CME FedWatch):**",
     ]
+    L += fed_odds or []
 
     L += ["", "---", "",
         "## Pre-Market Movers", "",
@@ -1276,7 +1326,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 def build_close_report(report_date, prices, macro, gainers, losers,
                        ah_gainers, ah_losers, upgrades, downgrades, econ_events,
                        fg_score, fg_label, breadth=None, street=None, headlines=None,
-                       unusual=None, earnings_res=None):
+                       unusual=None, earnings_res=None, fed_odds=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1408,11 +1458,11 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         "## Fed Watch", "",
         f"- **Today's Fed Activity:**",
         f"- **Current Fed Funds Rate:** {fed_val}",
-        f"- **Rate Change Probability (CME FedWatch):**",
-        f"- **Next FOMC Meeting:**",
+        f"- **Next FOMC Meeting:** {next_fomc(report_date)}",
         f"- **Notable Fed Speaker(s) Today:**",
         f"- **Key Quote:**",
     ]
+    L += fed_odds or []
 
     L += ["", "---", "",
         "## Sentiment Gauges", "",
@@ -1475,7 +1525,7 @@ def week_bounds(any_date_str):
 def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                         econ_week_events, upgrades, downgrades, fg_score, fg_label,
                         breadth=None, street=None, headlines=None, unusual=None,
-                        earnings_res=None):
+                        earnings_res=None, fed_odds=None):
     monday_str, friday_str = week_bounds(week_date)
     monday = datetime.strptime(monday_str, "%Y-%m-%d")
     friday = datetime.strptime(friday_str, "%Y-%m-%d")
@@ -1707,10 +1757,10 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         f"- **Current Fed Funds Rate:** {fed_val}",
         "- **Fed Speakers This Week:**",
         "- **Key Quotes:**",
-        "- **Rate Change Probability (CME FedWatch):**",
-        "- **Next FOMC Meeting:**",
+        f"- **Next FOMC Meeting:** {next_fomc(friday_str)}",
         "- **Fed Narrative Shift This Week (if any):**",
     ]
+    L += fed_odds or []
 
     L += ["", "---", "",
         "## Sentiment Gauges — Weekly", "",
@@ -1911,6 +1961,7 @@ def main():
                                                 market_breadth.get_sp500_bars(),
                                                 market_breadth.get_sp500_universe(),
                                                 prev_session(report_date))),
+                                            fed_odds=fed_odds_lines(prev_session(report_date)),
                                             earnings_res=earnings_results_lines(
                                                 "open", report_date,
                                                 "Earnings Results — Overnight & Pre-Market"),
@@ -1941,6 +1992,7 @@ def main():
                                              upgr, downgr, econ, fg_score, fg_label,
                                              breadth=breadth,
                                              unusual=movers.unusual_volume(sp_changes),
+                                             fed_odds=fed_odds_lines(report_date),
                                              earnings_res=earnings_results_lines(
                                                  "close", report_date, "Earnings Results", sp_changes),
                                              headlines=news_feeds.top_headlines(
@@ -1985,6 +2037,7 @@ def main():
                     market_breadth.get_sp500_bars(), market_breadth.get_sp500_universe(),
                     friday_str, week_start=monday_str)),
                 earnings_res=earnings_results_lines("weekly", monday_str, "Earnings Results — Week"),
+                fed_odds=fed_odds_lines(friday_str),
                 headlines=news_feeds.top_headlines(
                     news_items, *news_feeds.report_window("Weekly_", monday_str)),
                 street=street_view_lines(friday_str, "Street View — The Week's Movers",
