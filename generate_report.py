@@ -94,6 +94,9 @@ ETFS = {
     "XLI":  "Industrials",
     "XLU":  "Utilities",
     "XLRE": "Real Estate",
+    "XLC":  "Communication Services",
+    "XLB":  "Materials",
+    "XLP":  "Consumer Staples",
 }
 
 CRYPTO = {
@@ -915,7 +918,7 @@ def market_holiday(date_str):
 
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
-                      earnings=None, breadth=None):
+                      earnings=None, breadth=None, street=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1059,6 +1062,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     ]
     L += mover_rows(pre_losers)
 
+    L += street or []
     L += analyst_section("## Analyst Actions — Overnight", upgrades, downgrades)
 
     L += ["", "---", "",
@@ -1112,7 +1116,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 
 def build_close_report(report_date, prices, macro, gainers, losers,
                        ah_gainers, ah_losers, upgrades, downgrades, econ_events,
-                       fg_score, fg_label, breadth=None):
+                       fg_score, fg_label, breadth=None, street=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1226,6 +1230,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     ]
     L += gainer_loser_rows(losers, False)
 
+    L += street or []
     L += analyst_section("## Analyst Actions — Today", upgrades, downgrades)
 
     L += ["", "---", "",
@@ -1307,7 +1312,7 @@ def week_bounds(any_date_str):
 
 def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                         econ_week_events, upgrades, downgrades, fg_score, fg_label,
-                        breadth=None):
+                        breadth=None, street=None):
     monday_str, friday_str = week_bounds(week_date)
     monday = datetime.strptime(monday_str, "%Y-%m-%d")
     friday = datetime.strptime(friday_str, "%Y-%m-%d")
@@ -1489,6 +1494,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         breadth.get("top_losers") if breadth else None,
         "## Top Losers of the Week (S&P 500)")
 
+    L += street or []
     L += analyst_section("## Analyst Actions — Week in Review", upgrades, downgrades)
 
     L += ["", "---", "",
@@ -1597,6 +1603,50 @@ TRADING_DAYS_2026_JUN = [
     "2026-06-22","2026-06-23","2026-06-24","2026-06-25","2026-06-26",
 ]
 
+def street_view_lines(as_of, title, week_start=None):
+    """Street View section for the session (or week) ending as_of. Never
+    raises: on failure returns a one-line 'not available' section."""
+    print(f"Building Street View ({as_of}{' week' if week_start else ''})...")
+    try:
+        sp_uni = market_breadth.get_sp500_universe()
+        sp_changes = movers.daily_changes(market_breadth.get_sp500_bars(), sp_uni,
+                                          as_of, week_start=week_start)
+        sp_g, sp_l = movers.rank_movers(sp_changes)
+        ndx_changes = movers.daily_changes(market_breadth.get_ndx_bars(),
+                                           market_breadth.get_ndx_universe(),
+                                           as_of, week_start=week_start)
+        etf_bars = yf.download(list(ETFS), period="3mo", progress=False,
+                               threads=True, group_by="ticker")
+        etf_pct = {m["ticker"]: m["pct"] for m in
+                   movers.daily_changes(etf_bars, [], as_of, week_start=week_start)}
+        sectors = street_view.top_sectors(etf_pct, sp_changes)
+        mega = market_breadth.top_by_market_cap(10)
+        blocks = street_view.build_blocks(sp_g, sp_l, ndx_changes, sectors, mega,
+                                          {m["ticker"]: m for m in sp_changes})
+        consensus = street_view.fetch_consensus([m["ticker"] for _, ms in blocks for m in ms])
+        print(f"  {sum(len(ms) for _, ms in blocks)} rows, consensus for {len(consensus)}; "
+              f"top sectors {[x['etf'] for x in sectors]}")
+        return ["", "---", ""] + street_view.format_street_view(
+            blocks, consensus, datetime.now().strftime("%Y-%m-%d"), title)
+    except Exception as e:
+        print(f"  [street view] failed: {e}")
+        return ["", "---", "", f"## {title}", "", "*Street View data not available.*"]
+
+
+def is_session(date_str):
+    """True if US equities actually trade on date_str (weekday, not a
+    full-closure holiday)."""
+    return is_trading_day(date_str) and not market_holiday(date_str)
+
+
+def prev_session(date_str):
+    """The last US trading session strictly before date_str."""
+    d = datetime.strptime(date_str, "%Y-%m-%d") - timedelta(days=1)
+    while not is_session(d.strftime("%Y-%m-%d")):
+        d -= timedelta(days=1)
+    return d.strftime("%Y-%m-%d")
+
+
 def is_trading_day(date_str):
     d = datetime.strptime(date_str, "%Y-%m-%d")
     if d.weekday() >= 5:
@@ -1668,7 +1718,10 @@ def main():
                 content = build_open_report(report_date, prices, macro,
                                             pre_g, pre_l, upgr, downgr, econ,
                                             fg_score, fg_label, earnings=earn,
-                                            breadth=breadth)
+                                            breadth=breadth,
+                                            street=street_view_lines(
+                                                prev_session(report_date),
+                                                "Street View — How Wall Street Sees Yesterday's Movers"))
                 out = REPORTS_DIR / "Open" / f"Open_{fdate}.md"
                 out.write_text(content)
                 print(f"  ✓ Open  → {out}")
@@ -1683,7 +1736,10 @@ def main():
                 content = build_close_report(report_date, prices, macro,
                                              gainers, losers, ah_g, ah_l,
                                              upgr, downgr, econ, fg_score, fg_label,
-                                             breadth=breadth)
+                                             breadth=breadth,
+                                             street=street_view_lines(
+                                                 report_date if is_session(report_date) else prev_session(report_date),
+                                                 "Street View — How Wall Street Sees Today's Movers"))
                 out = REPORTS_DIR / "Close" / f"Close_{fdate}.md"
                 out.write_text(content)
                 print(f"  ✓ Close → {out}")
@@ -1720,7 +1776,9 @@ def main():
             content = build_weekly_report(
                 monday_str, raw_bars, macro_mon, macro_fri,
                 econ_week, upgr, downgr, fg_score, fg_label,
-                breadth=week_breadth
+                breadth=week_breadth,
+                street=street_view_lines(friday_str, "Street View — The Week's Movers",
+                                         week_start=monday_str)
             )
             fdate = datetime.strptime(monday_str, "%Y-%m-%d").strftime("%m-%d-%y")
             out = REPORTS_DIR / "Weekly" / f"Weekly_{fdate}.md"

@@ -43,3 +43,62 @@ def test_analyst_section_omits_empty():
     text = "\n".join(lines)
     assert "### Upgrades" in text and "### Downgrades" not in text
     assert "| AAPL | Apple | Hold | Buy | B | — |" in text
+
+
+def _m(t, pct, sector="Energy", company=None):
+    return {"ticker": t, "company": company or t + " Co", "sector": sector, "close": 100.0, "pct": pct, "vol_ratio": None}
+
+
+def test_top_sectors_ranks_and_leaders():
+    etf_pct = {"XLE": 1.8, "XLK": -0.5, "XLU": 0.9, "XLB": 0.2, "XLF": None}
+    changes = [_m("E1", 3), _m("E2", 1), _m("E3", 5), _m("E4", -1),
+               _m("U1", 2, "Utilities"), _m("B1", 1, "Materials"), _m("K1", 9, "Information Technology")]
+    out = sv.top_sectors(etf_pct, changes)
+    assert [s["etf"] for s in out] == ["XLE", "XLU", "XLB"]
+    assert out[0]["sector"] == "Energy" and out[0]["pct"] == 1.8
+    assert [m["ticker"] for m in out[0]["leaders"]] == ["E3", "E1", "E2"]
+
+
+def test_street_view_dedupes():
+    nvda = _m("NVDA", 4.0, "Information Technology")
+    blocks = sv.build_blocks(
+        sp_g=[nvda], sp_l=[_m("XOM", -2)],
+        ndx_changes=[_m("NVDA", 4.0), _m("AMD", 3.0), _m("INTC", -3.0)],
+        sectors=[{"etf": "XLK", "sector": "Information Technology", "pct": 1.0, "leaders": [nvda]}],
+        megacaps=["NVDA", "AAPL"],
+        changes_by_ticker={"AAPL": _m("AAPL", 0.5)},
+    )
+    seen = [m["ticker"] for _, ms in blocks for m in ms]
+    assert seen.count("NVDA") == 1
+    assert blocks[0][0] == "S&P 500 Movers" and "NVDA" in [m["ticker"] for m in blocks[0][1]]
+    assert [b for b, _ in blocks] == ["S&P 500 Movers", "Nasdaq-100 Movers", "Mega-Caps"]  # XLK block empty -> dropped
+
+
+def test_street_row_missing_consensus():
+    lines = sv.format_street_view([("S&P 500 Movers", [_m("T", 1.0, company="Co")])], {}, "2026-12-28", "Street View")
+    assert "| T | Co | +1.00% | — | — | — |" in lines
+
+
+def test_upside_math():
+    cons = {"NVDA": {"buy": 51, "hold": 12, "sell": 2, "mean": 233.39, "current": 141.85}}
+    lines = sv.format_street_view([("Mega-Caps", [_m("NVDA", -3.1, company="Nvidia")])], cons, "2026-12-28", "Street View")
+    assert "| NVDA | Nvidia | -3.10% | Buy 51 · Hold 12 · Sell 2 | $233 | +64.53% |" in lines
+    assert "*Wall Street consensus as of 2026-12-28. Source: analyst ratings via Yahoo Finance.*" in lines
+    assert lines[0] == "## Street View"
+
+
+def test_consensus_from_frames():
+    rec = pd.DataFrame([{"period": "0m", "strongBuy": 11, "buy": 40, "hold": 12, "sell": 2, "strongSell": 0},
+                        {"period": "-1m", "strongBuy": 1, "buy": 1, "hold": 1, "sell": 1, "strongSell": 1}])
+    c = sv.consensus_from(rec, {"current": 141.85, "mean": 233.39})
+    assert c == {"buy": 51, "hold": 12, "sell": 2, "mean": 233.39, "current": 141.85}
+    assert sv.consensus_from(None, None) is None
+
+
+def test_prev_session_skips_weekends_and_holidays():
+    assert gr.prev_session("2026-12-28") == "2026-12-24"   # Mon -> skips weekend + Christmas
+    assert gr.prev_session("2026-12-24") == "2026-12-23"
+
+
+def test_window_start_skips_holidays():
+    assert sv._window_start("2026-12-28", 2) == "2026-12-24"

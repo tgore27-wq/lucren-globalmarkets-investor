@@ -55,14 +55,11 @@ def classify_actions(actions):
 def _window_start(report_date, trading_days):
     """The trading day (trading_days - 1) sessions before report_date."""
     from datetime import datetime, timedelta
-    from generate_report import is_trading_day
-    d = datetime.strptime(report_date, "%Y-%m-%d")
-    found = 1
-    while found < trading_days:
-        d -= timedelta(days=1)
-        if is_trading_day(d.strftime("%Y-%m-%d")):
-            found += 1
-    return d.strftime("%Y-%m-%d")
+    from generate_report import prev_session
+    d = report_date
+    for _ in range(trading_days - 1):
+        d = prev_session(d)
+    return d
 
 
 def fetch_analyst_actions(report_date, max_age_trading_days=2, start=None):
@@ -95,3 +92,95 @@ def fetch_analyst_actions(report_date, max_age_trading_days=2, start=None):
     except Exception as e:
         print(f"  [analyst actions] failed: {e}")
         return [], []
+
+
+ETF_GICS = {
+    "XLK": "Information Technology", "XLF": "Financials", "XLV": "Health Care",
+    "XLE": "Energy", "XLY": "Consumer Discretionary", "XLI": "Industrials",
+    "XLU": "Utilities", "XLRE": "Real Estate", "XLC": "Communication Services",
+    "XLB": "Materials", "XLP": "Consumer Staples",
+}
+
+
+def consensus_from(recommendations, price_targets):
+    """Consensus dict from yfinance frames, or None if unusable."""
+    try:
+        rec = recommendations[recommendations["period"] == "0m"].iloc[0]
+        return {
+            "buy": int(rec["strongBuy"]) + int(rec["buy"]),
+            "hold": int(rec["hold"]),
+            "sell": int(rec["sell"]) + int(rec["strongSell"]),
+            "mean": (price_targets or {}).get("mean"),
+            "current": (price_targets or {}).get("current"),
+        }
+    except Exception:
+        return None
+
+
+def fetch_consensus(tickers):
+    """{ticker: consensus} via yfinance (8 threads). Failures are omitted."""
+    import yfinance as yf
+
+    def one(t):
+        try:
+            tk = yf.Ticker(t)
+            return t, consensus_from(tk.recommendations, tk.analyst_price_targets)
+        except Exception:
+            return t, None
+
+    with ThreadPoolExecutor(8) as ex:
+        return {t: c for t, c in ex.map(one, list(dict.fromkeys(tickers))) if c}
+
+
+def top_sectors(etf_pct, changes, n=3, per=3):
+    """The n best sector ETFs by pct, each with its `per` best S&P names."""
+    ranked = sorted(((e, p) for e, p in etf_pct.items() if p is not None and e in ETF_GICS),
+                    key=lambda x: -x[1])[:n]
+    out = []
+    for etf, p in ranked:
+        sector = ETF_GICS[etf]
+        leaders = sorted((m for m in changes if m.get("sector") == sector),
+                         key=lambda m: -m["pct"])[:per]
+        out.append({"etf": etf, "sector": sector, "pct": p, "leaders": leaders})
+    return out
+
+
+def build_blocks(sp_g, sp_l, ndx_changes, sectors, megacaps, changes_by_ticker):
+    """Ordered (title, movers) blocks; a ticker appears once, in its first
+    block; empty blocks are dropped."""
+    from generate_report import fmt_pct
+    ndx_sorted = sorted(ndx_changes, key=lambda m: -m["pct"])
+    k = min(5, len(ndx_sorted) // 2)
+    ndx = ndx_sorted[:k] + (ndx_sorted[-k:] if k else [])
+    raw = [("S&P 500 Movers", list(sp_g) + list(sp_l)), ("Nasdaq-100 Movers", ndx)]
+    for s in sectors:
+        raw.append((f"{s['sector']} ({s['etf']} {fmt_pct(s['pct'])})", s["leaders"]))
+    mega = [changes_by_ticker.get(t) or {"ticker": t, "company": "", "pct": None} for t in megacaps]
+    raw.append(("Mega-Caps", mega))
+    seen, blocks = set(), []
+    for title, ms in raw:
+        keep = [m for m in ms if m["ticker"] not in seen]
+        seen.update(m["ticker"] for m in keep)
+        if keep:
+            blocks.append((title, keep))
+    return blocks
+
+
+def format_street_view(blocks, consensus, as_of_fetch, title):
+    from generate_report import cell, fmt_pct
+    L = [f"## {title}", "",
+         f"*Wall Street consensus as of {as_of_fetch}. Source: analyst ratings via Yahoo Finance.*"]
+    for block, ms in blocks:
+        L += ["", f"### {block}",
+              "| Ticker | Company | Move | Consensus | Avg Target | Upside |",
+              "|--------|---------|------|-----------|------------|--------|"]
+        for m in ms:
+            c = consensus.get(m["ticker"]) or {}
+            cons = (f"Buy {c['buy']} · Hold {c['hold']} · Sell {c['sell']}"
+                    if c.get("buy") is not None else None)
+            mean, cur = c.get("mean"), c.get("current")
+            target = f"${mean:,.0f}" if mean else None
+            upside = fmt_pct(round((mean / cur - 1) * 100, 2)) if mean and cur else None
+            L.append(f"| {cell(m['ticker'])} | {cell(m.get('company'))} | "
+                     f"{cell(fmt_pct(m.get('pct')))} | {cell(cons)} | {cell(target)} | {cell(upside)} |")
+    return L
