@@ -37,6 +37,7 @@ import yfinance as yf
 import market_breadth
 import movers
 import street_view
+import report_layout
 import global_markets
 
 # ---------------------------------------------------------------------------
@@ -966,6 +967,23 @@ def market_holiday(date_str):
 # Open report builder
 # ---------------------------------------------------------------------------
 
+KEY_LEVELS = [
+    "## Key Levels to Watch", "",
+    "| Index / Asset | Support | Resistance | Key Level | Notes |",
+    "|---------------|---------|------------|-----------|-------|",
+    "| S&P 500 | | | | |",
+    "| Nasdaq | | | | |",
+    "| BTC | | | | |",
+    "| Gold | | | | |",
+]
+
+
+def finish_report(L, kind, footer):
+    """Reorder sections into reader order, then append disclaimer + footer."""
+    body = report_layout.reorder("\n".join(L), kind)
+    return "\n".join([body, DISCLAIMER, footer])
+
+
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
                       earnings=None, breadth=None, street=None):
@@ -1150,10 +1168,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "- ",
     ]
 
-    L.append(DISCLAIMER)
-    L.append(f"\n*File: `Open/Open_{fdate}.md` | Next: `Close/Close_{fdate}.md`*")
-
-    return "\n".join(L)
+    return finish_report(L, "open", f"\n*File: `Open/Open_{fdate}.md` | Next: `Close/Close_{fdate}.md`*")
 
 # ---------------------------------------------------------------------------
 # Close report builder
@@ -1341,10 +1356,8 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         "- ",
     ]
 
-    L.append(DISCLAIMER)
-    L.append(f"\n*File: `Close/Close_{fdate}.md` | Previous: `Open/Open_{fdate}.md`*")
-
-    return "\n".join(L)
+    L += ["", "---", ""] + KEY_LEVELS
+    return finish_report(L, "close", f"\n*File: `Close/Close_{fdate}.md` | Previous: `Open/Open_{fdate}.md`*")
 
 # ---------------------------------------------------------------------------
 # Weekly report builder
@@ -1431,6 +1444,15 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         f"**Report Type:** Weekly",
         f"**Generated:** {now_et} ET",
         f"**Trading Days This Week:** {len(trading_days_with_data)}",
+        "", "---", "",
+        "## Market Tone",
+        "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
+        "",
+        "**TL;DR:**",
+        "- ",
+        "- ",
+        "- ",
+        "- ",
         "", "---", "",
         "## Major Indices — Week in Review", "",
         "| Index | Mon Open | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
@@ -1637,10 +1659,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "- ",
     ]
 
-    L.append(DISCLAIMER)
-    L.append(f"\n*File: `Weekly/Weekly_{fdate}.md`*")
-
-    return "\n".join(L)
+    L += ["", "---", ""] + KEY_LEVELS
+    return finish_report(L, "weekly", f"\n*File: `Weekly/Weekly_{fdate}.md`*")
 
 # ---------------------------------------------------------------------------
 # Main
