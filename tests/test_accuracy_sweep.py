@@ -109,3 +109,12 @@ def test_fed_rate_is_target_range():
 def test_aaii_line_not_blank_template():
     md = gr.build_close_report("2026-12-24", {}, {}, [], [], [], [], [], [], [], None, "")
     assert "Bulls  %" not in md
+
+
+def test_fg_gauge_uses_index_bullet_not_reading():
+    import convert_to_pdf as cp, re
+    md = "\n".join(["# T", "", "---", "", "## Sentiment Gauges", "",
+                    "- **CNN Fear & Greed Index:** 52 — Neutral",
+                    "- **Reading:** At 52, the Fear & Greed Index sits in Neutral; not fearful."])
+    html = cp.render_html(md)
+    assert "left:52%" in html

@@ -616,8 +616,10 @@ def render_sentiment_node(node: Node):
             reading_text = m.group(1)
     cnn_text = ''
     for b in node.bullets:
-        if re.search(r'fear\s*&\s*greed', b, re.I):
+        # the index's own bullet — not the "Reading:" prose, which may mention it too
+        if re.search(r'fear\s*&\s*greed', b, re.I) and not re.match(r'^\*\*Reading', b):
             cnn_text = b
+            break
     # Prefer a real numeric CNN F&G reading; then keyword-bucket the
     # synthesized "Reading:" conclusion; only keyword-scan the CNN label
     # itself last, since an unavailable value there ("— data not available")
