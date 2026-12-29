@@ -185,3 +185,8 @@ def test_unusual_volume_section_rows():
     assert "| NVDA | NVDA Inc | +3.10% | 2.4x |" in lines
     empty = gr.unusual_volume_section([], "Unusual Volume (S&P 500)", True)
     assert "| — | No unusual volume this session. | — | — |" in empty
+
+
+def test_mover_rows_empty_says_not_available():
+    rows = gr.mover_rows([])
+    assert rows == ["| — | Not available for this session | — | — |"]

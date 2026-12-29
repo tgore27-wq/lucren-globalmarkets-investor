@@ -909,6 +909,11 @@ def mover_rows(items):
     """items: movers.Mover dicts. Columns: Ticker | Company | % Change | Catalyst."""
     rows = [f"| {cell(x.get('ticker'))} | {cell(x.get('company'))} | {cell(fmt_pct(x.get('pct')))} | — |"
             for x in items]
+    if not rows:
+        # No extended-hours data (e.g. dates past Yahoo's ~55-day intraday
+        # limit). All-dash rows get stripped by the PDF converter, leaving
+        # a bare header — say so instead.
+        return ["| — | Not available for this session | — | — |"]
     while len(rows) < 3:
         rows.append("| — | — | — | — |")
     return rows
