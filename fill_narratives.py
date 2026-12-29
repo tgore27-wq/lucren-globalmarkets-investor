@@ -134,10 +134,10 @@ D. Per-company tables with ZERO real data: some report sections (e.g.
     exactly as written — same rule as Earnings Calendar and Analyst
     Actions (CRITICAL rule A): never invent a Catalyst to replace a "—"
     placeholder in the weekly movers tables.
-13. Fed Watch: commentary only (Fed activity, speakers, quotes), derived from
-    the current rate and yield-curve data in the report. Do not write
-    rate-move probabilities; the Fed Watch — Market-Implied Odds table is the
-    only source for those.
+13. Fed Watch: commentary only (Fed activity, speakers, quotes), derived
+    from the current rate and yield-curve data in the report.
+    Do not write rate-move probabilities; the Fed Watch — Market-Implied Odds
+    table is the only source for those.
 14. Pre-filled real-data tables must be left exactly as written: same rows,
     same values, same "—" cells. These are:
     - Markets at a Glance
