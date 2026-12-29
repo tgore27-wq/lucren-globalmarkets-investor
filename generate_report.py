@@ -34,6 +34,7 @@ import requests
 import yfinance as yf
 
 import market_breadth
+import movers
 
 # ---------------------------------------------------------------------------
 # Config
@@ -230,32 +231,6 @@ def fetch_fred(target_date):
 # ---------------------------------------------------------------------------
 # Alpha Vantage — Top Gainers / Losers
 # ---------------------------------------------------------------------------
-
-def fetch_gainers_losers():
-    if not AV_KEY:
-        return [], []
-    print("Fetching top gainers/losers (Alpha Vantage)...")
-    try:
-        r = requests.get(AV_BASE, params={
-            "function": "TOP_GAINERS_LOSERS",
-            "apikey": AV_KEY,
-        }, timeout=15)
-        data = r.json()
-        if "Information" in data or "Note" in data:
-            print(f"  [AV] Rate limit: {data}")
-            return [], []
-
-        def filter_stocks(lst):
-            return [x for x in lst if float(x.get("price", 0)) >= 5][:5]
-
-        gainers = filter_stocks(data.get("top_gainers", []))
-        losers  = filter_stocks(data.get("top_losers", []))
-        print(f"  Gainers: {[x['ticker'] for x in gainers]}")
-        print(f"  Losers:  {[x['ticker'] for x in losers]}")
-        return gainers, losers
-    except Exception as e:
-        print(f"  [AV error]: {e}")
-        return [], []
 
 # ---------------------------------------------------------------------------
 # Finnhub — Analyst Actions
@@ -599,6 +574,15 @@ def pct(new, old):
     if old and old != 0:
         return round((new - old) / abs(old) * 100, 2)
     return None
+
+def cell(v):
+    """Table-cell text: never blank (blank cells break xhtml2pdf widths)."""
+    if v is None:
+        return "—"
+    if isinstance(v, float) and v != v:
+        return "—"
+    s = str(v).strip()
+    return s if s else "—"
 
 def fmt_pct(val):
     if val is None:
@@ -946,14 +930,16 @@ def intl_row(country, d):
     return f"| {country} | {index_name} | {fmt_price(d.get('close'))} | {fmt_pct(d.get('daily'))} | |"
 
 def gainer_loser_rows(items, is_gainer=True):
+    """items: movers.Mover dicts. Columns: Rank | Ticker | Company | Close |
+    Daily % | Volume vs Avg | Catalyst."""
     rows = []
     for i, x in enumerate(items, 1):
-        ticker  = x.get("ticker") or x.get("symbol", "")
-        pct_chg = x.get("change_percentage") or x.get("changesPercentage", "")
-        price   = x.get("price", "")
-        rows.append(f"| {i} | {ticker} | | {price} | {pct_chg} | | |")
+        vr = x.get("vol_ratio")
+        rows.append(f"| {i} | {cell(x.get('ticker'))} | {cell(x.get('company'))} "
+                    f"| {cell(fmt_price(x.get('close')))} | {cell(fmt_pct(x.get('pct')))} "
+                    f"| {cell(f'{vr:.1f}x' if vr else None)} | — |")
     while len(rows) < 5:
-        rows.append("| | | | | | | |")
+        rows.append("| — | — | — | — | — | — | — |")
     return rows
 
 def analyst_rows(items):
@@ -1391,14 +1377,14 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     ]
 
     L += ["", "---", "",
-        "## Top Gainers (S&P 500 / Market)", "",
+        "## Top Gainers (S&P 500)", "",
         "| Rank | Ticker | Company | Close | Daily % | Volume vs Avg | Catalyst |",
         "|------|--------|---------|-------|---------|---------------|---------|",
     ]
     L += gainer_loser_rows(gainers, True)
 
     L += ["", "---", "",
-        "## Top Losers (S&P 500 / Market)", "",
+        "## Top Losers (S&P 500)", "",
         "| Rank | Ticker | Company | Close | Daily % | Volume vs Avg | Catalyst |",
         "|------|--------|---------|-------|---------|---------------|---------|",
     ]
@@ -1845,8 +1831,7 @@ def main():
     # Fear & Greed (current — best we can do for historical is current value)
     fg_score, fg_label = fetch_fear_greed()
 
-    # Gainers/losers and movers (current day, real-time only)
-    gainers, losers = fetch_gainers_losers()
+    # Pre/after-hours movers (current day, real-time only)
     pre_g, pre_l = ([], [])
     ah_g, ah_l   = ([], [])
     if report_type in ("open", "both", "all"):
@@ -1893,6 +1878,11 @@ def main():
                 print(f"  ✓ Open  → {out}")
 
             if report_type in ("close", "both", "all"):
+                gainers, losers = movers.rank_movers(movers.daily_changes(
+                    market_breadth.get_sp500_bars(),
+                    market_breadth.get_sp500_universe(), report_date))
+                print(f"  S&P 500 movers: +{[m['ticker'] for m in gainers]} "
+                      f"-{[m['ticker'] for m in losers]}")
                 content = build_close_report(report_date, prices, macro,
                                              gainers, losers, ah_g, ah_l,
                                              upgr, downgr, econ, fg_score, fg_label,

@@ -7,6 +7,7 @@ Why not Polygon/FMP/Finnhub: Polygon's free tier caps at 5 calls/minute
 universe impractical (~100 minutes at 1 call/ticker). yfinance's
 yf.download() batches many tickers into one threaded call instead.
 """
+import functools
 import io
 import json
 import time
@@ -65,6 +66,13 @@ def fetch_breadth_bars(universe):
     except Exception as e:
         print(f"  [breadth bars] download failed: {e}")
         return None
+
+
+@functools.lru_cache(maxsize=1)
+def get_sp500_bars():
+    """S&P 500 daily bars (~1y), downloaded once per process and shared by
+    breadth, movers, sectors and Street View."""
+    return fetch_breadth_bars(get_sp500_universe())
 
 
 def compute_breadth(bars, universe, as_of_date, week_start=None):
@@ -177,7 +185,7 @@ def fetch_market_breadth(as_of_date, week_start=None):
     print("Fetching market breadth (S&P 500, yfinance bulk)...")
     try:
         universe = get_sp500_universe()
-        bars = fetch_breadth_bars(universe)
+        bars = get_sp500_bars()
         result = compute_breadth(bars, universe, as_of_date, week_start=week_start)
         if result:
             print(f"  {result['universe_size']}/{len(universe)} tickers | "

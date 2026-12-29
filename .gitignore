@@ -11,3 +11,8 @@ Weekly/*.pdf
 Monthly/*.pdf
 *.private
 sp500_universe_cache.json
+
+.venv/
+ndx_universe_cache.json
+marketcap_cache.json
+.superpowers/
