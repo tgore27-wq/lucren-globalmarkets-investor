@@ -47,7 +47,7 @@ def test_format_headlines_empty():
 def test_system_prompt_protects_new_tables():
     import fill_narratives as fn
     assert "Street View" in fn.SYSTEM_PROMPT and "Global Markets" in fn.SYSTEM_PROMPT
-    assert "otherwise write `—`" in fn.SYSTEM_PROMPT
+    assert "never infer a catalyst" in fn.SYSTEM_PROMPT   # step 2: catalyst cells are protected "—"
     assert "infer from the biggest daily movers" not in fn.SYSTEM_PROMPT
 
 

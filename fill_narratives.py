@@ -134,15 +134,24 @@ D. Per-company tables with ZERO real data: some report sections (e.g.
     exactly as written — same rule as Earnings Calendar and Analyst
     Actions (CRITICAL rule A): never invent a Catalyst to replace a "—"
     placeholder in the weekly movers tables.
-13. Fed Watch: derive from current rate (shown in report) and recent
-    yield-curve data.
-14. Catalyst columns (Top Gainers/Losers, Pre-Market/After-Hours Movers):
-    fill ONLY from a supplied headline that names that company; otherwise write `—`.
-    Never infer a catalyst from sector moves.
-17. Pre-filled real-data tables — Street View (consensus, targets, upside),
-    Global Markets (leaders, laggards, closed list), Top Gainers/Losers,
-    Pre-Market/After-Hours Movers, Sector ETFs and Analyst Actions — must be
-    left exactly as written: same rows, same values, same "—" cells.
+13. Fed Watch: commentary only (Fed activity, speakers, quotes), derived from
+    the current rate and yield-curve data in the report. Do not write
+    rate-move probabilities; the Fed Watch — Market-Implied Odds table is the
+    only source for those.
+14. Pre-filled real-data tables must be left exactly as written: same rows,
+    same values, same "—" cells. These are:
+    - Markets at a Glance
+    - Index Scoreboard
+    - Top Headlines (quoted exactly as published)
+    - Street View (consensus, targets, upside)
+    - Global Markets (leaders, laggards, closed list)
+    - Top Gainers/Losers and Pre-Market/After-Hours Movers, including their
+      Catalyst "—" cells (never infer a catalyst)
+    - Sector ETFs
+    - Unusual Volume
+    - Earnings Results (EPS, surprise, reaction)
+    - Fed Watch — Market-Implied Odds
+    - Analyst Actions
 15. Weekly sector rotation narrative: explain which sectors led/lagged
     and why, based on weekly % columns.
 16. Return the COMPLETE report with every section filled. Output ONLY

@@ -70,3 +70,15 @@ def test_econ_calendar_none_outside_feed_week(monkeypatch):
     assert gr.fetch_economic_calendar("2026-11-20") is None
     assert gr.fetch_economic_calendar("2026-12-29") == []
     assert len(gr.fetch_economic_calendar("2026-12-28")) == 1
+
+
+def test_prompt_rules_numbered_and_cover_new_tables():
+    import re
+    import fill_narratives as fn
+    nums = [int(n) for n in re.findall(r"^(\d+)\. ", fn.SYSTEM_PROMPT, re.M)]
+    assert nums == list(range(1, len(nums) + 1))
+    for t in ["Markets at a Glance", "Index Scoreboard", "Top Headlines", "Unusual Volume",
+              "Earnings Results", "Fed Watch — Market-Implied Odds"]:
+        assert t in fn.SYSTEM_PROMPT
+    assert "Do not write rate-move probabilities" in fn.SYSTEM_PROMPT
+    assert "fill ONLY from a supplied headline" not in fn.SYSTEM_PROMPT
