@@ -2,7 +2,7 @@
 """
 fill_narratives.py
 Reads a generated investor report (price tables already populated),
-fetches today's top market news via Alpha Vantage, then calls the
+fetches CNBC/MarketWatch headlines for each report's window, then calls the
 Claude API to fill every blank narrative section.
 
 Usage:
@@ -56,45 +56,15 @@ ANTHROPIC_KEY = ENV.get("ANTHROPIC_API_KEY", "")
 AV_KEY = ENV.get("ALPHA_VANTAGE_API_KEY", "")
 
 # ---------------------------------------------------------------------------
-# News fetching (Alpha Vantage — free tier, 25 calls/day)
+# News fetching (CNBC + MarketWatch RSS — see news_feeds.py)
 # ---------------------------------------------------------------------------
 
-AV_NEWS_TICKERS = "SPY,QQQ,NVDA,AAPL,MSFT,TSLA,AMD,JPM,XOM"
 
-def fetch_news(limit: int = 20) -> str:
-    """Return a text block of today's top market headlines."""
-    if not AV_KEY:
-        return "(No Alpha Vantage key — news unavailable.)"
-    try:
-        url = (
-            "https://www.alphavantage.co/query"
-            f"?function=NEWS_SENTIMENT"
-            f"&tickers={AV_NEWS_TICKERS}"
-            f"&sort=LATEST"
-            f"&limit={limit}"
-            f"&apikey={AV_KEY}"
-        )
-        r = requests.get(url, timeout=15)
-        data = r.json()
-        items = data.get("feed", [])
-        if not items:
-            return "(No news returned by Alpha Vantage.)"
-        lines = []
-        for item in items[:limit]:
-            title = item.get("title", "")
-            source = item.get("source", "")
-            summary = item.get("summary", "")[:200]
-            tickers = ", ".join(
-                t["ticker"] for t in item.get("ticker_sentiment", [])[:4]
-            )
-            lines.append(f"• [{source}] {title}")
-            if summary:
-                lines.append(f"  {summary}")
-            if tickers:
-                lines.append(f"  Related: {tickers}")
-        return "\n".join(lines)
-    except Exception as e:
-        return f"(News fetch error: {e})"
+def fetch_news():
+    """All CNBC/MarketWatch headlines currently in the feeds (selected per
+    report window later, in fill_file)."""
+    import news_feeds
+    return news_feeds.fetch_all()
 
 # ---------------------------------------------------------------------------
 # System prompt
@@ -112,7 +82,8 @@ RULES:
    blank table cells (| |), or text like "Bullish / Cautiously Bullish /
    Neutral / Cautious / Bearish".
 3. Base all analysis on the price data already in the report plus the
-   market news context provided. Do not invent numbers.
+   market news context provided. Do not invent numbers. If the news context
+   says no headlines are available, do not reference specific news events.
 CRITICAL — NEVER FABRICATE THESE:
 A. Analyst Actions: NEVER invent analyst upgrades, downgrades, initiations,
    or price targets. If the Analyst Actions table contains "No actions
@@ -165,8 +136,13 @@ D. Per-company tables with ZERO real data: some report sections (e.g.
     placeholder in the weekly movers tables.
 13. Fed Watch: derive from current rate (shown in report) and recent
     yield-curve data.
-14. After-Hours / Pre-Market Movers: if Catalyst column is blank, infer
-    from the biggest daily movers in the sector ETF table.
+14. Catalyst columns (Top Gainers/Losers, Pre-Market/After-Hours Movers):
+    fill ONLY from a supplied headline that names that company; otherwise write `—`.
+    Never infer a catalyst from sector moves.
+17. Pre-filled real-data tables — Street View (consensus, targets, upside),
+    Global Markets (leaders, laggards, closed list), Top Gainers/Losers,
+    Pre-Market/After-Hours Movers, Sector ETFs and Analyst Actions — must be
+    left exactly as written: same rows, same values, same "—" cells.
 15. Weekly sector rotation narrative: explain which sectors led/lagged
     and why, based on weekly % columns.
 16. Return the COMPLETE report with every section filled. Output ONLY
@@ -400,7 +376,7 @@ def guard_against_corruption(original: str, filled: str) -> str:
     return "\n".join(repaired)
 
 
-def fill_file(path: Path, news_text: str):
+def fill_file(path: Path, news_items):
     """Fill narratives for a single report file."""
     if not path.exists():
         print(f"  [SKIP] {path} not found.")
@@ -408,6 +384,9 @@ def fill_file(path: Path, news_text: str):
     report_date = report_date_from_path(path)
     print(f"  Filling {path.name} (date: {report_date})")
     original = path.read_text()
+    import news_feeds
+    news_text = news_feeds.headlines_for(news_items, path.name, report_date)
+    print(f"  {news_text.count(chr(10)) + 1 if not news_text.startswith('(') else 0} headlines in window.")
     filled = fill_with_claude(path, news_text, report_date)
     filled = guard_against_corruption(original, filled)
     path.write_text(filled)
@@ -436,8 +415,8 @@ def main():
 
     print(f"\n=== fill_narratives.py | {today.strftime('%Y-%m-%d')} ===\n")
     print("Fetching market news...")
-    news_text = fetch_news(limit=25)
-    print(f"  Got {news_text.count(chr(10))} lines of news context.\n")
+    news_items = fetch_news()
+    print(f"  Got {len(news_items)} headlines from CNBC/MarketWatch.\n")
 
     targets: list[Path] = []
 
@@ -480,7 +459,7 @@ def main():
             return
 
     for path in targets:
-        fill_file(path, news_text)
+        fill_file(path, news_items)
         time.sleep(2)   # brief pause between API calls
 
     print("\n✓ All done.")
