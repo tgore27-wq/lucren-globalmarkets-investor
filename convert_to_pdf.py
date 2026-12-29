@@ -94,6 +94,7 @@ def is_placeholder_row(cells):
 def md_inline(text):
     """Minimal inline markdown -> HTML: **bold**, then escape done already upstream."""
     text = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', text)
+    text = re.sub(r'(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])', r'<em>\1</em>', text)
     return text
 
 
@@ -219,6 +220,12 @@ def parse_markdown(text):
 
 def classify(node: Node) -> str:
     t = node.title.lower()
+    if re.search(r'markets at a glance', t):
+        return 'glance'
+    if re.search(r'index scoreboard', t):
+        return 'scoreboard'
+    if re.search(r'top headlines', t):
+        return 'headlines'
     if re.search(r'market tone|executive summary', t):
         return 'hero'
     if re.search(r'sentiment gauges|month-end sentiment', t):
@@ -265,9 +272,9 @@ def render_heatmap_table(table: Table, title=None):
                         f'<td class="num" style="background:{bg};color:{fg};font-weight:{w};">{esc(cell)}</td>'
                     )
             elif ci == 0:
-                out.append(f'<td class="label">{esc(cell)}</td>')
+                out.append(f'<td class="label">{md_inline(esc(cell))}</td>')
             else:
-                out.append(f'<td class="num">{esc(cell)}</td>')
+                out.append(f'<td class="num">{md_inline(esc(cell))}</td>')
         out.append('</tr>')
     out.append('</tbody></table></div>')
     return ''.join(out)
@@ -448,6 +455,61 @@ def render_analyst_node(node: Node):
     return ''.join(out)
 
 
+def _signed_cls(text):
+    v = parse_pct(text)
+    return '' if v is None else ('pos' if v > 0 else 'neg' if v < 0 else '')
+
+
+def render_glance_node(node: Node):
+    """Markets at a Glance -> one wrapping strip of label/value/% items."""
+    out = ['<div class="glance"><div class="strip">']
+    for row in (node.tables[0].rows if node.tables else []):
+        label, value, day = (row + ['', '', ''])[:3]
+        pct_html = (f' <span class="{_signed_cls(day)}">{esc(day)}</span>'
+                    if day and day != '—' else '')
+        out.append(f'<span class="si"><b>{esc(label)}</b>{esc(value)}{pct_html}</span>')
+    out.append('</div>')
+    asof = next((p for p in node.paragraphs if p.startswith('As of')), '')
+    if asof:
+        out.append(f'<div class="asof">{esc(asof)}</div>')
+    out.append('</div>')
+    return ''.join(out)
+
+
+def render_scoreboard_node(node: Node, glance_asof=''):
+    """Index Scoreboard -> four tiles: level, day %, then Week / YTD.
+    The label is skipped when the strip above already shows the same as-of."""
+    label = node.paragraphs[0] if node.paragraphs else ''
+    out = ['<div class="scoreboard">']
+    if label and f'As of {label}' != glance_asof:
+        out.append(f'<div class="asof">{esc(label)}</div>')
+    out.append('<div class="tiles">')
+    for row in (node.tables[0].rows if node.tables else []):
+        name, level, day, week, ytd = (row + [''] * 5)[:5]
+        out.append(
+            f'<div class="tile"><div class="tn">{esc(name)}</div>'
+            f'<div class="tv">{esc(level)}</div>'
+            f'<div class="tc {_signed_cls(day)}">{esc(day)}</div>'
+            f'<div class="tsub"><span><b>Week</b><i class="{_signed_cls(week)}">{esc(week)}</i></span>'
+            f'<span><b>YTD</b><i class="{_signed_cls(ytd)}">{esc(ytd)}</i></span></div></div>')
+    out.append('</div></div>')
+    return ''.join(out)
+
+
+def render_headlines_node(node: Node):
+    out = ['<div class="headlines"><h2 class="section-title">Top Headlines</h2>']
+    for row in (node.tables[0].rows if node.tables else []):
+        src, title = (row + ['', ''])[:2]
+        if src == '—':
+            out.append(f'<p class="muted-line">{esc(title)}</p>')
+            continue
+        cls = 'src mw' if src == 'MW' else 'src'
+        out.append(f'<div class="hl"><span class="{cls}">{esc(src)}</span>'
+                   f'<span class="ht">{esc(title)}</span></div>')
+    out.append('</div>')
+    return ''.join(out)
+
+
 def render_hero_node(node: Node):
     overall = ''
     for label, value in node.bold_lines:
@@ -457,7 +519,7 @@ def render_hero_node(node: Node):
     thesis = bullets.pop(0) if bullets else ''
     out = ['<div class="hero">']
     if overall:
-        out.append(f'<span class="badge badge-tone">Overall: {esc(overall)}</span>')
+        out.append(f'<span class="badge badge-tone">{esc(overall)}</span>')
     if thesis:
         out.append(f'<p class="thesis">{md_inline(esc(thesis))}</p>')
     if bullets:
@@ -636,7 +698,7 @@ body { margin:0; font-family:'PSans',sans-serif; font-size:9.5pt; line-height:1.
 
 .masthead { border-bottom:2px solid #8A6416; padding-bottom:10px; margin-bottom:14px; }
 .eyebrow { font-family:'PSansSemi',sans-serif; font-size:8pt; letter-spacing:0.08em; text-transform:uppercase; color:#8A6416; margin:0 0 4px; }
-h1.title { font-family:'NNewsSemi',serif; font-size:22pt; margin:0 0 8px; color:#0B1F3B; }
+h1.title { font-family:'NNewsSemi',serif; font-size:19pt; margin:0 0 8px; color:#0B1F3B; }
 .masthead-meta { font-size:8.5pt; color:#47536B; }
 .badge { display:inline-block; padding:3px 10px; border-radius:100px; font-size:8pt; font-family:'PSansSemi',sans-serif; border:1px solid #DCE3ED; }
 .badge-tone { color:#6B4D0F; background:#F1E4C2; border-color:transparent; }
@@ -645,7 +707,7 @@ h1.title { font-family:'NNewsSemi',serif; font-size:22pt; margin:0 0 8px; color:
 .section-title { font-family:'PSansSemi',sans-serif; font-size:9pt; letter-spacing:0.06em; text-transform:uppercase; color:#47536B; margin:16px 0 8px; page-break-after:avoid; }
 h3.section-title { font-size:8pt; margin:10px 0 6px; }
 
-.hero { background:#F5F7FB; border-radius:8px; padding:12px 16px; margin-bottom:8px; page-break-inside:avoid; }
+.hero { background:#F7F4EC; border-left:3px solid #8A6416; border-radius:4px; padding:11px 15px; margin-bottom:10px; page-break-inside:avoid; }
 .thesis { font-family:'NNewsItalic',serif; font-style:italic; font-size:12.5pt; line-height:1.4; margin:8px 0 10px; }
 .prose { font-size:9.3pt; color:#334; line-height:1.65; margin:0 0 8px; color:#333f52; }
 
@@ -667,7 +729,8 @@ table td.label { font-family:'PSansSemi',sans-serif; font-size:8pt; }
 table td.num { font-family:'PMono',monospace; }
 tr:nth-child(even) td.label, tr:nth-child(even) td.num:not([style]) { background:#F9FAFC; }
 
-.movers-section, .analyst-section { page-break-inside:avoid; margin-bottom:6px; }
+.movers-section { margin-bottom:6px; }
+.analyst-section { page-break-inside:avoid; margin-bottom:6px; }
 .mover-group { margin-bottom:10px; }
 .mover-group h3 { font-family:'PSansSemi',sans-serif; font-size:8.5pt; text-transform:uppercase; letter-spacing:0.05em; margin:0 0 6px; }
 .mover-card { display:flex; justify-content:space-between; gap:10px; border:1px solid #DCE3ED; border-radius:8px; padding:8px 12px; margin-bottom:6px; page-break-inside:avoid; }
@@ -703,6 +766,24 @@ tr:nth-child(even) td.label, tr:nth-child(even) td.num:not([style]) { background
 .meter-ends { display:flex; justify-content:space-between; font-size:6.8pt; color:#7C8AA0; margin-top:3px; text-transform:uppercase; }
 
 .generic-section { margin-bottom:4px; }
+.glance { margin:0 0 10px; }
+.strip { display:flex; flex-wrap:wrap; gap:5px 16px; background:#F5F7FB; border-radius:6px; padding:7px 11px; font-family:'PMono',monospace; font-size:8.3pt; }
+.strip .si { white-space:nowrap; }
+.strip b { font-family:'PSansSemi',sans-serif; font-weight:600; color:#47536B; margin-right:4px; }
+.asof { font-size:7.3pt; color:#7C8AA0; margin:3px 0 4px; }
+.scoreboard { margin:0 0 12px; page-break-inside:avoid; }
+.tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:9px; }
+.tile { border:1px solid #DCE3ED; border-radius:7px; padding:9px 10px 8px; }
+.tile .tn { font-family:'PSansSemi',sans-serif; font-size:7.3pt; color:#7C8AA0; text-transform:uppercase; letter-spacing:0.06em; }
+.tile .tv { font-family:'PMonoSemi',monospace; font-weight:600; font-size:14.5pt; margin:3px 0 1px; }
+.tile .tc { font-family:'PMonoSemi',monospace; font-weight:600; font-size:10pt; }
+.tile .tsub { display:flex; justify-content:space-between; border-top:1px solid #EEF0F4; margin-top:6px; padding-top:4px; font-family:'PMono',monospace; font-size:8pt; }
+.tile .tsub b { font-family:'PSansSemi',sans-serif; font-weight:600; font-size:6.8pt; color:#7C8AA0; text-transform:uppercase; margin-right:4px; }
+.tile .tsub i { font-style:normal; }
+.headlines { margin:4px 0 10px; page-break-inside:avoid; }
+.hl { display:flex; gap:8px; font-size:9pt; line-height:1.4; padding:6px 0; border-bottom:1px solid #EEF0F4; }
+.src { flex:none; font-family:'PSansSemi',sans-serif; font-size:6.8pt; color:#fff; background:#47536B; padding:1px 6px; border-radius:3px; height:13px; line-height:13px; margin-top:1px; }
+.src.mw { background:#7A5A2E; }
 .footer-note { font-size:7.3pt; color:#9aa5b8; text-align:center; margin-top:18px; padding-top:6px; border-top:1px solid #DCE3ED; }
 '''
 
@@ -726,9 +807,17 @@ def render_html(md_text: str) -> str:
         meta_bits.append(f'<span class="badge badge-status">{esc(status)}</span>')
     parts.append(f'<div class="masthead-meta">{" &middot; ".join(meta_bits)}</div></div>')
 
+    glance_asof = ''
     for node in nodes:
         kind = classify(node)
-        if kind == 'hero':
+        if kind == 'glance':
+            parts.append(render_glance_node(node))
+            glance_asof = next((p for p in node.paragraphs if p.startswith('As of')), '')
+        elif kind == 'scoreboard':
+            parts.append(render_scoreboard_node(node, glance_asof))
+        elif kind == 'headlines':
+            parts.append(render_headlines_node(node))
+        elif kind == 'hero':
             parts.append(render_hero_node(node))
         elif kind == 'sentiment':
             parts.append(render_sentiment_node(node))
