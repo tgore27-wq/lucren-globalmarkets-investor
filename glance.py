@@ -1,0 +1,78 @@
+"""Page-1 data sections: the Markets at a Glance strip and the Index Scoreboard.
+
+Both read the same `prices` dict the detail tables use, so page 1 always
+matches the rest of the report. Open-report futures are the one exception:
+their level is live, while Week and YTD stay the index's prior-session values.
+"""
+
+GLANCE_ITEMS = [
+    ("5Y", "5Y Yield", "yield"),
+    ("10Y", "10Y Yield", "yield"),
+    ("Oil", "WTI Crude Oil", "price"),
+    ("Gold", "Gold (XAU)", "price"),
+    ("Silver", "Silver (XAG)", "price"),
+    ("Bitcoin", "Bitcoin (BTC)", "price"),
+    ("Ethereum", "Ethereum (ETH)", "price"),
+    ("VIX", "VIX", "level"),
+    ("Dollar (DXY)", "DXY", "level"),
+]
+
+FUTURES = {"ES=F": "S&P 500", "NQ=F": "Nasdaq", "YM=F": "Dow Jones", "RTY=F": "Russell 2000"}
+
+DASH = "—"
+
+
+def _pct(v):
+    return DASH if v is None else f"{'+' if v >= 0 else ''}{v:.2f}%"
+
+
+def _value(v, kind):
+    if v is None:
+        return DASH
+    if kind == "yield":
+        return f"{v:.2f}%"
+    if kind == "price":
+        return f"${v:,.0f}" if v >= 1000 else f"${v:,.2f}"
+    return f"{v:,.2f}"
+
+
+def glance_section(prices, as_of_label):
+    out = ["## Markets at a Glance", "", f"As of {as_of_label}", "",
+           "| Item | Value | Day % |", "|------|-------|-------|"]
+    for label, key, kind in GLANCE_ITEMS:
+        d = prices.get(key) or {}
+        day = DASH if kind == "yield" else _pct(d.get("daily"))
+        out.append(f"| {label} | {_value(d.get('close'), kind)} | {day} |")
+    return out
+
+
+def index_rows(prices, names, day_key="daily"):
+    """Scoreboard rows from compute_changes dicts (Close / fallback / Weekly)."""
+    return [{"name": n, "level": (prices.get(n) or {}).get("close"),
+             "day": (prices.get(n) or {}).get(day_key),
+             "week": (prices.get(n) or {}).get("weekly"),
+             "ytd": (prices.get(n) or {}).get("ytd")} for n in names]
+
+
+def futures_rows(futures_last, prior, futures_prev):
+    """Level = live futures price; Day % = vs that future's prior-session
+    close (NQ tracks the Nasdaq-100, so index closes can't be the base);
+    Week/YTD = the index's prior-session values."""
+    rows = []
+    for sym, name in FUTURES.items():
+        p = prior.get(name) or {}
+        lvl, ref = futures_last.get(sym), futures_prev.get(sym)
+        rows.append({"name": name, "level": lvl,
+                     "day": (lvl / ref - 1) * 100 if lvl and ref else None,
+                     "week": p.get("weekly"), "ytd": p.get("ytd")})
+    return rows
+
+
+def scoreboard_section(rows, label):
+    out = ["## Index Scoreboard", "", label, "",
+           "| Index | Level | Day % | Week % | YTD % |", "|-------|-------|-------|--------|-------|"]
+    for r in rows:
+        lvl = DASH if r.get("level") is None else f"{r['level']:,.2f}"
+        out.append(f"| {r['name']} | {lvl} | {_pct(r.get('day'))} | "
+                   f"{_pct(r.get('week'))} | {_pct(r.get('ytd'))} |")
+    return out

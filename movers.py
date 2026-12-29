@@ -87,39 +87,73 @@ SESSION_WINDOWS = {"pre": ("04:00", "09:29"), "post": ("16:00", "16:19")}  # pos
 MAX_INTRADAY_AGE_DAYS = 55  # yfinance keeps ~60 days of 5m bars
 
 
+def _window_last(intraday, report_date, start, end):
+    """{ticker: last Close} inside [start, end] ET on report_date."""
+    if intraday is None or getattr(intraday, "empty", True):
+        return {}
+    idx = intraday.index
+    idx = idx.tz_localize(ET) if idx.tz is None else idx.tz_convert(ET)
+    frame = intraday.copy()
+    frame.index = idx
+    window = frame[frame.index.strftime("%Y-%m-%d") == report_date].between_time(start, end)
+    out = {}
+    for ticker in sorted({t for t, _ in frame.columns}):
+        s = _series(window, ticker, "Close")
+        if not s.empty:
+            out[ticker] = float(s.iloc[-1])
+    return out
+
+
+def last_price_before(intraday, report_date, hhmm="09:29"):
+    """Last price from 04:00 to hhmm ET on report_date, per ticker."""
+    return _window_last(intraday, report_date, "04:00", hhmm)
+
+
+def extended_changes(intraday, prev_close, session, report_date):
+    """{ticker: % change} of the last extended-hours price vs prev_close."""
+    start, end = SESSION_WINDOWS[session]
+    last = _window_last(intraday, report_date, start, end)
+    return {t: (p / prev_close[t] - 1) * 100 for t, p in last.items() if prev_close.get(t)}
+
+
 def rank_extended(intraday, prev_close, universe, session, report_date, n=5):
     """Extended-hours movers: last price inside the session window on
     report_date vs. prev_close[ticker]. Gainers are pct > 0 (desc), losers
     pct < 0 (asc). Tickers with no bars in the window are skipped."""
-    if intraday is None or getattr(intraday, "empty", True):
-        return [], []
     start, end = SESSION_WINDOWS[session]
-    idx = intraday.index
-    if idx.tz is None:
-        idx = idx.tz_localize(ET)
-    else:
-        idx = idx.tz_convert(ET)
-    frame = intraday.copy()
-    frame.index = idx
-    day = frame[frame.index.strftime("%Y-%m-%d") == report_date]
-    window = day.between_time(start, end)
+    last = _window_last(intraday, report_date, start, end)
     info = {u["ticker"]: u for u in universe}
     rows = []
-    for ticker in sorted({t for t, _ in frame.columns}):
+    for ticker, price in last.items():
         ref = prev_close.get(ticker)
         if not ref:
             continue
-        s = _series(window, ticker, "Close")
-        if s.empty:
-            continue
-        last = float(s.iloc[-1])
         u = info.get(ticker, {})
         rows.append({"ticker": ticker, "company": u.get("company", ""),
-                     "sector": u.get("sector", ""), "close": last,
-                     "pct": (last / ref - 1) * 100, "vol_ratio": None})
+                     "sector": u.get("sector", ""), "close": price,
+                     "pct": (price / ref - 1) * 100, "vol_ratio": None})
     gainers = sorted((r for r in rows if r["pct"] > 0), key=lambda r: -r["pct"])[:n]
     losers = sorted((r for r in rows if r["pct"] < 0), key=lambda r: r["pct"])[:n]
     return gainers, losers
+
+
+def fetch_intraday(tickers, report_date):
+    """5-minute bars incl. extended hours for report_date, or None when the
+    date is past yfinance's intraday window or the download fails."""
+    from datetime import datetime
+    import yfinance as yf
+    age = (datetime.now() - datetime.strptime(report_date, "%Y-%m-%d")).days
+    if age > MAX_INTRADAY_AGE_DAYS:
+        print(f"  [intraday] {report_date} older than {MAX_INTRADAY_AGE_DAYS}d — no intraday data.")
+        return None
+    nxt = (pd.Timestamp(report_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    try:
+        df = yf.download(list(tickers), start=report_date, end=nxt, interval="5m",
+                         prepost=True, progress=False, threads=True, group_by="ticker")
+        return None if df is None or df.empty else df
+    except Exception as e:
+        print(f"  [intraday] download failed: {e}")
+        return None
 
 
 def fetch_extended_movers(session, report_date, n=5):

@@ -38,6 +38,7 @@ import market_breadth
 import movers
 import street_view
 import report_layout
+import glance
 import global_markets
 
 # ---------------------------------------------------------------------------
@@ -941,6 +942,53 @@ KEY_LEVELS = [
 ]
 
 
+def _short(d):
+    return datetime.strptime(d, "%Y-%m-%d").strftime("%a %b %-d")
+
+
+def futures_prev_close(report_date):
+    """{symbol: daily close of the last session before report_date}."""
+    out = {}
+    for sym in glance.FUTURES:
+        bars = yf_bars_to_dict(yf_history(sym, period="2y"))
+        before = [d for d in sorted(bars) if d < report_date]
+        if before:
+            out[sym] = bars[before[-1]]["c"]
+    return out
+
+
+def page1_sections(kind, report_date, prices, futures=None, week=None, futures_prev=None):
+    """Markets at a Glance + Index Scoreboard markdown for page 1.
+
+    prices: the dict the report's detail tables use (Open: prior session).
+    futures: {"ES=F": last, ...} pre-9:30 prices (Open only), or None.
+    week: (monday, friday) for the Weekly report."""
+    names = list(INDICES)
+    sess = (prices.get("S&P 500") or {}).get("date")
+    if kind == "weekly":
+        mon, fri = week
+        g_label = f"Week close {_short(sess)}" if sess else "Week close"
+        rows = glance.index_rows(prices, names, day_key="weekly")
+        s_label = f"Week of {_short(mon)}–{_short(fri)}"
+    elif kind == "open":
+        g_label = f"Prior close {_short(sess)}" if sess else "Prior close"
+        if futures and any(futures.get(f) for f in glance.FUTURES):
+            rows = glance.futures_rows(futures, prices, futures_prev or {})
+            s_label = f"Futures, pre-market {_short(report_date)}"
+        else:
+            rows = glance.index_rows(prices, names)
+            s_label = (f"Prior close {_short(sess)} (futures unavailable)" if sess
+                       else "Prior close (futures unavailable)")
+    else:
+        if sess and sess != report_date:
+            g_label = s_label = f"Last session {_short(sess)} (market closed)"
+        else:
+            g_label = s_label = f"Session close, {_short(report_date)}"
+        rows = glance.index_rows(prices, names)
+    return (glance.glance_section(prices, g_label) + ["", "---", ""]
+            + glance.scoreboard_section(rows, s_label) + ["", "---", ""])
+
+
 def finish_report(L, kind, footer):
     """Reorder sections into reader order, then append disclaimer + footer."""
     body = report_layout.reorder("\n".join(L), kind)
@@ -949,7 +997,8 @@ def finish_report(L, kind, footer):
 
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
-                      earnings=None, breadth=None, street=None, prices_prior=None):
+                      earnings=None, breadth=None, street=None, prices_prior=None,
+                      futures=None, futures_prev=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -990,6 +1039,8 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         f"**Generated:** {now_et} ET",
         f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening'}",
         "", "---", "",
+    ] + page1_sections("open", report_date, prices, futures=futures,
+                       futures_prev=futures_prev) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1178,6 +1229,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         f"**Generated:** {now_et} ET",
         f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else 'Closed'}",
         "", "---", "",
+    ] + page1_sections("close", report_date, prices) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1413,6 +1465,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         f"**Generated:** {now_et} ET",
         f"**Trading Days This Week:** {len(trading_days_with_data)}",
         "", "---", "",
+    ] + page1_sections("weekly", friday_str, fri_prices, week=(monday_str, friday_str)) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1763,6 +1816,10 @@ def main():
                                             fg_score, fg_label, earnings=earn,
                                             breadth=breadth,
                                             prices_prior=get_prices(prev_session(report_date)),
+                                            futures=movers.last_price_before(
+                                                movers.fetch_intraday(list(glance.FUTURES), report_date),
+                                                report_date),
+                                            futures_prev=futures_prev_close(report_date),
                                             street=street_view_lines(
                                                 prev_session(report_date),
                                                 "Street View — How Wall Street Sees the Last Session's Movers "
