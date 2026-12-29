@@ -82,7 +82,10 @@ def daily_changes(bars, universe, as_of, week_start=None):
 
 
 def unusual_volume(changes, n=5, min_ratio=1.5):
-    """Movers whose volume ratio is at least min_ratio, highest first."""
+    """Movers whose volume ratio is at least min_ratio, highest first.
+    None when there is no data at all (the bar source failed)."""
+    if not changes:
+        return None
     hits = [m for m in changes if m.get("vol_ratio") is not None and m["vol_ratio"] >= min_ratio]
     return sorted(hits, key=lambda m: -m["vol_ratio"])[:n]
 

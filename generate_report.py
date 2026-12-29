@@ -29,6 +29,7 @@ import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import pandas as pd
@@ -819,6 +820,15 @@ def etf_row_weekly(ticker, d, sp_weekly=None):
             f"| {fmt_pct(d.get('6month'))} | {rel} |")
 
 AMERICAS_EX_US = {"Canada", "Brazil", "Mexico"}
+EUROPE = {"Germany", "UK", "France", "Eurozone", "Switzerland", "Spain", "Italy"}
+
+
+def open_global_exclude(report_date, today=None):
+    """Countries left out of the Open's overnight table. On a backfilled
+    date Europe's same-day row would be its full close (final 11:30 ET),
+    which a 9:20 reader couldn't have had — so Europe is left out too."""
+    today = today or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    return AMERICAS_EX_US | (EUROPE if report_date < today else set())
 
 def global_section(prices, title, pct_label, is_fresh, key="daily", exclude=()):
     """Global Market Movers section from a prices dict holding intl_<country>.
@@ -1053,12 +1063,18 @@ def unusual_volume_section(rows, title, session_open):
            "|--------|---------|------|----------------------|"]
     if not session_open:
         out.append("| — | Market closed — no US session | — | — |")
+    elif rows is None:
+        out.append("| — | Not available — data source failed | — | — |")
     elif not rows:
         out.append("| — | No unusual volume this session. | — | — |")
-    for m in (rows if session_open else []):
+    for m in (rows if session_open and rows else []):
         out.append(f"| {m['ticker']} | {cell(m.get('company'))} | {fmt_pct(m.get('pct'))} "
                    f"| {m['vol_ratio']:.1f}x |")
     return out + ["", "---", ""]
+
+
+EARN_CLOSED = "| — | Market closed — no US session | — | — | — | — | — |"
+EARN_FAILED = "| — | Not available — data source failed | — | — | — | — | — |"
 
 
 def earnings_results_section(rows, title, reactions, names, caps=None):
@@ -1081,6 +1097,8 @@ def earnings_results_section(rows, title, reactions, names, caps=None):
 def earnings_results_lines(kind, report_date, title, sp_changes=None):
     """Earnings Results section for one report (kind: open/close/weekly;
     weekly report_date = Monday)."""
+    if kind == "close" and not is_session(report_date):
+        return earnings_results_section([], title, {}, {})[:4] + [EARN_CLOSED, "", "---", ""]
     try:
         universe = market_breadth.get_sp500_universe()
         names = {u["ticker"]: u.get("company", "") for u in universe}
@@ -1110,7 +1128,7 @@ def earnings_results_lines(kind, report_date, title, sp_changes=None):
         return earnings_results_section(rows, title, reactions, names, caps)
     except Exception as e:
         print(f"  [earnings results] failed: {e}")
-        return earnings_results_section([], title, {}, {})
+        return earnings_results_section([], title, {}, {})[:4] + [EARN_FAILED, "", "---", ""]
 
 
 # FOMC policy-decision dates (second day of each meeting), verified 2026-12-29
@@ -1145,14 +1163,34 @@ def fed_odds_section(path):
     return out
 
 
+def _range_mid(date):
+    lo, d1 = fred_latest("DFEDTARL", date)
+    hi, d2 = fred_latest("DFEDTARU", date)
+    if lo is None or hi is None or d1 != d2:
+        return None, None
+    return (lo + hi) / 2, d1
+
+
+def fed_base_rate(as_of):
+    """Effective fed funds rate in force on as_of (see fedwatch.base_rate)."""
+    dff, dff_date = fred_latest("DFF", as_of)
+    if dff is None:
+        return None
+    mid_at_dff, _ = _range_mid(dff_date)
+    mid_now, now_date = _range_mid(as_of)
+    if mid_at_dff is None or mid_now is None:
+        return None
+    return fedwatch.base_rate(dff, mid_at_dff, mid_now, now_date, as_of, FOMC_MEETINGS)
+
+
 def fed_odds_lines(as_of):
     """Fed odds section as of a session date (backfill-safe: futures and
     FRED values are the ones on/before as_of)."""
     try:
         futures = fedwatch.fetch_futures(
             FOMC_MEETINGS, as_of, lambda s: yf_bars_to_dict(yf_history(s, period="2y")))
-        eff, _ = fred_latest("DFF", as_of)
-        path = fedwatch.implied_path(FOMC_MEETINGS, futures, eff, as_of) if eff else []
+        eff = fed_base_rate(as_of)
+        path = fedwatch.implied_path(FOMC_MEETINGS, futures, eff, as_of) if eff is not None else []
         for p in path:
             p["odds"] = fedwatch.distribution(p["expected_rate"], eff)
         print(f"  fed odds as of {as_of}: {[(p['meeting'], p['odds']) for p in path]}")
@@ -1215,7 +1253,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "", "---", "",
     ] + page1_sections("open", report_date, prices, futures=futures,
                        futures_prev=futures_prev) + headlines_section(headlines or []) \
-      + unusual_volume_section(unusual or [], "Unusual Volume — Prior Session (S&P 500)", True) \
+      + unusual_volume_section(unusual, "Unusual Volume — Prior Session (S&P 500)", True) \
       + (earnings_res or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
@@ -1227,7 +1265,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "- ",
     ]
     L += global_section(intl_prices, "Global Markets — Overnight Leaders & Laggards", "Daily %",
-                        lambda d: d == report_date, exclude=AMERICAS_EX_US)
+                        lambda d: d == report_date, exclude=open_global_exclude(report_date))
 
     L += ["", "---", "",
         "## Major Indices — Prior Session", "",
@@ -1407,7 +1445,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else ('Early close: ' + US_EARLY_CLOSES[report_date] if report_date in US_EARLY_CLOSES else 'Closed')}",
         "", "---", "",
     ] + page1_sections("close", report_date, prices) + headlines_section(headlines or []) \
-      + unusual_volume_section(unusual or [], "Unusual Volume (S&P 500)", is_session(report_date)) \
+      + unusual_volume_section(unusual, "Unusual Volume (S&P 500)", is_session(report_date)) \
       + (earnings_res or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
@@ -1647,7 +1685,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "", "---", "",
     ] + page1_sections("weekly", friday_str, fri_prices, week=(monday_str, friday_str)) \
       + headlines_section(headlines or []) \
-      + unusual_volume_section(unusual or [], "Unusual Volume — Week (S&P 500)", True) \
+      + unusual_volume_section(unusual, "Unusual Volume — Week (S&P 500)", True) \
       + (earnings_res or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",

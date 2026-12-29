@@ -172,8 +172,10 @@ def fetch_frames(tickers, start, end):
         if fails:
             print(f"  [earnings results] {fails} of {len(missing)} lookups failed")
         for t, v in got:
-            # A failed lookup is cached empty (no earnings data for that
-            # symbol) so it isn't retried every run; the weekly refresh retries it.
-            _CACHE[t] = v if v is not None else []
+            # Failed lookups are NOT cached: the next run retries them.
+            if v is not None:
+                _CACHE[t] = v
         CACHE.write_text(json.dumps({"fetched": _FETCHED, "data": _CACHE}))
+        if len(missing) >= 20 and fails > 0.05 * len(missing):
+            raise RuntimeError(f"{fails} of {len(missing)} earnings lookups failed")
     return {t: _json_to_frame(_CACHE[t]) for t in tickers if t in _CACHE}

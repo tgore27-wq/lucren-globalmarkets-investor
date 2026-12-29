@@ -25,6 +25,16 @@ def _next_month(y, m):
     return (y + 1, 1) if m == 12 else (y, m + 1)
 
 
+def base_rate(dff, mid_at_dff, mid_now, mid_now_date, as_of, meetings):
+    """Effective rate in force on as_of: the current target-range midpoint
+    plus DFF's usual spread to its range (DFF posts a day late and lags a
+    decision). None when a decision on/before as_of postdates the range
+    observation — the new range isn't known yet, so no guess."""
+    if any(mid_now_date <= m <= as_of for m in meetings):
+        return None
+    return mid_now + (dff - mid_at_dff)
+
+
 def implied_path(meetings, futures, start_rate, as_of, n=2):
     """[{meeting, expected_rate}] for the next n meetings after as_of;
     [] if any needed contract price is missing."""
@@ -33,7 +43,8 @@ def implied_path(meetings, futures, start_rate, as_of, n=2):
     for m in upcoming:
         d = datetime.strptime(m, "%Y-%m-%d")
         N = calendar.monthrange(d.year, d.month)[1]
-        if d.day > N - 7:
+        nxt = "%04d-%02d" % _next_month(d.year, d.month)
+        if d.day > N - 7 and not any(x.startswith(nxt) for x in meetings):
             price = futures.get(contract_symbol(*_next_month(d.year, d.month)))
             if price is None:
                 return []
