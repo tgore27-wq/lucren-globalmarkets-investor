@@ -367,9 +367,9 @@ def earnings_rows(week):
             rows.append(f"| {day} | {cell(e['ticker'])} | {cell(e.get('company'))} | "
                         f"{cell(e.get('time'))} | {cell(e.get('eps_est'))} | — | — |")
         elif e.get("unavailable"):
-            rows.append(f"| {day} | — | *Earnings data not available for this date* | — | — | — | — |")
+            rows.append(f"| {day} | — | Earnings data not available for this date | — | — | — | — |")
         else:
-            rows.append(f"| {day} | — | *No major earnings scheduled* | — | — | — | — |")
+            rows.append(f"| {day} | — | No major earnings scheduled | — | — | — | — |")
     return rows
 
 
@@ -1657,7 +1657,7 @@ def street_view_lines(as_of, title, week_start=None):
             blocks, consensus, datetime.now().strftime("%Y-%m-%d"), title)
     except Exception as e:
         print(f"  [street view] failed: {e}")
-        return ["", "---", "", f"## {title}", "", "*Street View data not available.*"]
+        return ["", "---", "", f"## {title}", "", "Street View data not available."]
 
 
 def is_session(date_str):

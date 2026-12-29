@@ -32,8 +32,8 @@ def test_format_global_no_blank_cells():
     lines = gm.format_global_table(top, bottom, ["DAX"], "Global Markets — Today", "Daily %")
     assert lines[0] == "## Global Markets — Today"
     assert "| 1 | Nikkei 225 | Nikkei 225land | 1,000.00 | +0.36% |" in lines
-    assert "| — | *Laggards* | — | — | — |" in lines
-    assert "*Closed: DAX*" in lines
+    assert "| — | Laggards | — | — | — |" in lines
+    assert lines[2] == "Not ranked (market closed): DAX" and not any("*" in l for l in lines)
     assert all("| |" not in l and "|  |" not in l for l in lines)
 
 

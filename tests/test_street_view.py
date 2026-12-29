@@ -83,7 +83,7 @@ def test_upside_math():
     cons = {"NVDA": {"buy": 51, "hold": 12, "sell": 2, "mean": 233.39, "current": 141.85}}
     lines = sv.format_street_view([("Mega-Caps", [_m("NVDA", -3.1, company="Nvidia")])], cons, "2026-12-28", "Street View")
     assert "| NVDA | Nvidia | -3.10% | Buy 51 · Hold 12 · Sell 2 | $233 | +64.53% |" in lines
-    assert "*Wall Street consensus as of 2026-12-28. Source: analyst ratings via Yahoo Finance.*" in lines
+    assert "Wall Street consensus as of 2026-12-28. Source: analyst ratings via Yahoo Finance." in lines and not any(l.startswith("*") for l in lines)
     assert lines[0] == "## Street View"
 
 

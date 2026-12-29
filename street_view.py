@@ -169,7 +169,7 @@ def build_blocks(sp_g, sp_l, ndx_changes, sectors, megacaps, changes_by_ticker):
 def format_street_view(blocks, consensus, as_of_fetch, title):
     from generate_report import cell, fmt_pct
     L = [f"## {title}", "",
-         f"*Wall Street consensus as of {as_of_fetch}. Source: analyst ratings via Yahoo Finance.*"]
+         f"Wall Street consensus as of {as_of_fetch}. Source: analyst ratings via Yahoo Finance."]
     for block, ms in blocks:
         L += ["", f"### {block}",
               "| Ticker | Company | Move | Consensus | Avg Target | Upside |",

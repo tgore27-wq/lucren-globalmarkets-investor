@@ -31,7 +31,7 @@ def test_earnings_past_week_dashes():
     wk = gr.pick_notable_earnings(CSV, past, CAPS, NAMES)
     rows = gr.earnings_rows(wk)
     assert len(rows) == 5 and all("|  |" not in r and "| |" not in r for r in rows)
-    assert all("not available" in r for r in rows)
+    assert all("not available" in r and "*" not in r for r in rows)
 
 
 def test_pick_notable_bad_csv():

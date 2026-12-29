@@ -28,16 +28,16 @@ def rank_global(rows, is_fresh, key="daily", n=5):
 
 def format_global_table(top, bottom, closed, title, pct_label, key="daily"):
     from generate_report import cell, fmt_pct, fmt_price
-    L = [f"## {title}", "",
-         f"| Rank | Index | Country | Close | {pct_label} |",
+    L = [f"## {title}", ""]
+    if closed:
+        L += [f"Not ranked (market closed): {', '.join(closed)}", ""]
+    L += [f"| Rank | Index | Country | Close | {pct_label} |",
          "|------|-------|---------|-------|" + "-" * (len(pct_label) + 2) + "|"]
     for i, r in enumerate(top, 1):
         L.append(f"| {i} | {cell(r.get('index_name'))} | {cell(r.get('country'))} | "
                  f"{cell(fmt_price(r.get('close')))} | {cell(fmt_pct(r.get(key)))} |")
-    L.append("| — | *Laggards* | — | — | — |")
+    L.append("| — | Laggards | — | — | — |")
     for i, r in enumerate(bottom, 1):
         L.append(f"| {i} | {cell(r.get('index_name'))} | {cell(r.get('country'))} | "
                  f"{cell(fmt_price(r.get('close')))} | {cell(fmt_pct(r.get(key)))} |")
-    if closed:
-        L += ["", f"*Closed: {', '.join(closed)}*"]
     return L
