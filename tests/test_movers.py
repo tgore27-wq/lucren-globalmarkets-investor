@@ -90,3 +90,12 @@ def test_extended_movers_old_date_empty(monkeypatch):
 def test_mover_rows_padded_no_blanks():
     rows = gr.mover_rows([{"ticker": "AAA", "company": "A Inc", "pct": -2.5}])
     assert rows == ["| AAA | A Inc | -2.50% | — |", "| — | — | — | — |", "| — | — | — | — |"]
+
+
+def test_compute_changes_prev_close_and_open_rows():
+    bars = {"2026-12-22": {"c": 100.0, "o": 99.0}, "2026-12-23": {"c": 110.0, "o": 101.0}}
+    ch = gr.compute_changes(bars, "2026-12-23")
+    assert ch["prev_close"] == 100.0
+    assert "| 101.00 | 100.00 | +10.00% |" in gr.idx_row_open("S&P 500", ch)
+    ch["sector"] = "Technology"
+    assert "| XLK | 101.00 | 100.00 | +10.00% |" in gr.etf_row_open("XLK", ch)

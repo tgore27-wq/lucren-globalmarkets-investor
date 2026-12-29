@@ -538,6 +538,7 @@ def compute_changes(bars_dict, target_date, close_key="c"):
         "close":  close,
         "open":   bars_dict[actual_date].get("o"),
         "date":   actual_date,
+        "prev_close": bars_dict[before[-2]][close_key] if len(before) >= 2 else None,
     }
     # YTD: compare to Dec 31 of prior year
     year = int(actual_date[:4])
@@ -735,7 +736,7 @@ def spread_signal(bps):
 # ---------------------------------------------------------------------------
 
 def idx_row_open(name, d):
-    return (f"| {name} | {fmt_price(d.get('open'))} |  "
+    return (f"| {name} | {cell(fmt_price(d.get('open')))} | {cell(fmt_price(d.get('prev_close')))} "
             f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
             f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} |")
@@ -772,7 +773,7 @@ def asset_row_weekly(name, mon_open, fri_close, d):
 
 def etf_row_open(ticker, d):
     sector = d.get("sector", ticker)
-    return (f"| {sector} | {ticker} | {fmt_price(d.get('open'))} |  "
+    return (f"| {sector} | {ticker} | {cell(fmt_price(d.get('open')))} | {cell(fmt_price(d.get('prev_close')))} "
             f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
             f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} |")
