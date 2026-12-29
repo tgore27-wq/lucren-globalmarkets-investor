@@ -574,88 +574,20 @@ def compute_changes(bars_dict, target_date, close_key="c"):
     else:
         result["ytd"] = None
 
-    for label, n in {"daily":1, "weekly":5, "monthly":21, "3month":63, "6month":126}.items():
+    for label, n in {"daily":1, "monthly":21, "3month":63, "6month":126}.items():
         ref = nth_prev_trading_date(bars_dict, actual_date, n)
         result[label] = pct(close, bars_dict[ref][close_key]) if ref and ref in bars_dict else None
+    # Week-to-date: vs the last close strictly before this week's Monday.
+    ad = datetime.strptime(actual_date, "%Y-%m-%d")
+    monday = (ad - timedelta(days=ad.weekday())).strftime("%Y-%m-%d")
+    prior_week = [d for d in dates if d < monday]
+    result["week_ref"] = bars_dict[prior_week[-1]][close_key] if prior_week else None
+    result["weekly"] = pct(close, result["week_ref"]) if prior_week else None
     return result
 
 # ---------------------------------------------------------------------------
 # Fetch all price data (single date)
 # ---------------------------------------------------------------------------
-
-def fetch_prices(report_date):
-    start = (datetime.strptime(report_date, "%Y-%m-%d") - timedelta(days=260)).strftime("%Y-%m-%d")
-    data = {}
-
-    print("Fetching indices (yfinance)...")
-    for name, ticker in INDICES.items():
-        df = yf_history(ticker, period="2y")
-        bd = yf_bars_to_dict(df)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching international indices (yfinance)...")
-    for country, (index_name, ticker) in INTL_INDICES.items():
-        df = yf_history(ticker, period="1y")
-        bd = yf_bars_to_dict(df)
-        ch = compute_changes(bd, report_date)
-        ch["country"] = country
-        ch["index_name"] = index_name
-        data[f"intl_{country}"] = ch
-        print(f"  {country} {index_name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching sector ETFs (Polygon)...")
-    for ticker, sector in ETFS.items():
-        bars = poly_range(ticker, start, report_date)
-        bd = bars_to_dict(bars)
-        ch = compute_changes(bd, report_date)
-        ch["sector"] = sector
-        data[ticker] = ch
-        print(f"  {ticker}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching crypto (Polygon)...")
-    for name, ticker in CRYPTO.items():
-        bars = poly_range(ticker, start, report_date)
-        bd = bars_to_dict(bars)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching Gold/Silver (Polygon)...")
-    for name, ticker in COMMODITIES_POLY.items():
-        bars = poly_range(ticker, start, report_date)
-        bd = bars_to_dict(bars)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching WTI + Natural Gas (yfinance)...")
-    for name, ticker in COMMODITIES_YF.items():
-        df = yf_history(ticker, period="2y")
-        bd = yf_bars_to_dict(df)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching VIX/VIX9D (yfinance)...")
-    for name, ticker in VIX_TICKERS.items():
-        df = yf_history(ticker, period="1y")
-        bd = yf_bars_to_dict(df)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    print("Fetching HYG/LQD (yfinance)...")
-    for name, ticker in YIELD_YF.items():
-        df = yf_history(ticker, period="2y")
-        bd = yf_bars_to_dict(df)
-        ch = compute_changes(bd, report_date)
-        data[name] = ch
-        print(f"  {name}: close={fmt_price(ch.get('close'))} daily={fmt_pct(ch.get('daily'))}")
-
-    return data
-
 
 def fetch_bars_all(lookback_start, end_date):
     """Fetch raw bars for all tickers once; reuse across multiple dates."""
@@ -760,29 +692,16 @@ def spread_signal(bps):
 # Table row builders
 # ---------------------------------------------------------------------------
 
-def idx_row_open(name, d):
-    return (f"| {name} | {cell(fmt_price(d.get('open')))} | {cell(fmt_price(d.get('prev_close')))} "
-            f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
-            f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
-            f"| {fmt_pct(d.get('6month'))} |")
-
 def idx_row_close(name, d):
     return (f"| {name} | {fmt_price(d.get('open'))} | {fmt_price(d.get('close'))} "
             f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
             f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} |")
 
-def idx_row_weekly(name, mon_open, fri_close, d):
-    weekly = fmt_pct(pct(fri_close, mon_open)) if mon_open and fri_close else ""
-    return (f"| {name} | {fmt_price(mon_open)} | {fmt_price(fri_close)} "
-            f"| {weekly} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
+def idx_row_weekly(name, d):
+    return (f"| {name} | {fmt_price(d.get('week_ref'))} | {fmt_price(d.get('close'))} "
+            f"| {fmt_pct(d.get('weekly'))} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} | {fmt_pct(d.get('ytd'))} |")
-
-def asset_row_open(name, d):
-    return (f"| {name} | {fmt_price(d.get('open'))} |  "
-            f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
-            f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
-            f"| {fmt_pct(d.get('6month'))} |")
 
 def asset_row_close(name, d):
     return (f"| {name} | {fmt_price(d.get('open'))} | {fmt_price(d.get('close'))} "
@@ -790,18 +709,8 @@ def asset_row_close(name, d):
             f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} |")
 
-def asset_row_weekly(name, mon_open, fri_close, d):
-    weekly = fmt_pct(pct(fri_close, mon_open)) if mon_open and fri_close else ""
-    return (f"| {name} | {fmt_price(mon_open)} | {fmt_price(fri_close)} "
-            f"| {weekly} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
-            f"| {fmt_pct(d.get('6month'))} | {fmt_pct(d.get('ytd'))} |")
-
-def etf_row_open(ticker, d):
-    sector = d.get("sector", ticker)
-    return (f"| {sector} | {ticker} | {cell(fmt_price(d.get('open')))} | {cell(fmt_price(d.get('prev_close')))} "
-            f"| {fmt_pct(d.get('daily'))} | {fmt_pct(d.get('weekly'))} "
-            f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
-            f"| {fmt_pct(d.get('6month'))} |")
+def asset_row_weekly(name, d):
+    return idx_row_weekly(name, d)
 
 def etf_row_close(ticker, d):
     sector = d.get("sector", ticker)
@@ -810,18 +719,12 @@ def etf_row_close(ticker, d):
             f"| {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} |")
 
-def etf_row_weekly(ticker, mon_open, fri_close, d):
+def etf_row_weekly(ticker, d, sp_weekly=None):
     sector = d.get("sector", ticker)
-    weekly = fmt_pct(pct(fri_close, mon_open)) if mon_open and fri_close else ""
-    sp_weekly = d.get("weekly")
-    rel = ""
-    if sp_weekly is not None:
-        raw_weekly = pct(fri_close, mon_open) if mon_open and fri_close else None
-        if raw_weekly is not None:
-            rel_val = round(raw_weekly - sp_weekly, 2)
-            rel = f"+{rel_val:.2f}%" if rel_val >= 0 else f"{rel_val:.2f}%"
-    return (f"| {sector} | {ticker} | {fmt_price(mon_open)} | {fmt_price(fri_close)} "
-            f"| {weekly} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
+    w = d.get("weekly")
+    rel = fmt_pct(round(w - sp_weekly, 2)) if w is not None and sp_weekly is not None else "—"
+    return (f"| {sector} | {ticker} | {fmt_price(d.get('week_ref'))} | {fmt_price(d.get('close'))} "
+            f"| {fmt_pct(w)} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} | {rel} |")
 
 AMERICAS_EX_US = {"Canada", "Brazil", "Mexico"}
@@ -986,7 +889,7 @@ def finish_report(L, kind, footer):
 
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
-                      earnings=None, breadth=None, street=None):
+                      earnings=None, breadth=None, street=None, prices_prior=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1004,6 +907,11 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     dxy_val   = f"{dxy:,.2f}" if dxy else ""
     spread_str = f"{spread_bps:+d} bps" if spread_bps is not None else ""
     spread_sig = spread_signal(spread_bps)
+
+    # Everything except overnight global indices is the prior session's
+    # (Open runs at 9:20 AM; the report date has no close yet).
+    intl_prices = prices
+    prices = prices_prior if prices_prior is not None else prices
 
     hyg = prices.get("HYG", {})
     lqd = prices.get("LQD", {})
@@ -1031,40 +939,40 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "- ",
         "- ",
     ]
-    L += global_section(prices, "Global Markets — Overnight Leaders & Laggards", "Daily %",
+    L += global_section(intl_prices, "Global Markets — Overnight Leaders & Laggards", "Daily %",
                         lambda d: d == report_date, exclude=AMERICAS_EX_US)
 
     L += ["", "---", "",
-        "## Major Indices — Open", "",
-        "| Index | Open | Prev. Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
+        "## Major Indices — Prior Session", "",
+        "| Index | Open | Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
         "|-------|------|-------------|---------|----------|-----------|-----------|-----------|",
     ]
     for name in INDICES:
-        L.append(idx_row_open(name, prices.get(name, {})))
+        L.append(idx_row_close(name, prices.get(name, {})))
 
     L += ["", "---", "",
-        "## Crypto — Open", "",
-        "| Asset | Open | Prev. Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
+        "## Crypto — Prior Close", "",
+        "| Asset | Open | Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
         "|-------|------|-------------|---------|----------|-----------|-----------|-----------|",
     ]
     for name in CRYPTO:
-        L.append(asset_row_open(name, prices.get(name, {})))
+        L.append(asset_row_close(name, prices.get(name, {})))
 
     L += ["", "---", "",
-        "## Commodities — Open", "",
-        "| Asset | Open | Prev. Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
+        "## Commodities — Prior Close", "",
+        "| Asset | Open | Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
         "|-------|------|-------------|---------|----------|-----------|-----------|-----------|",
     ]
     for name in list(COMMODITIES_POLY) + list(COMMODITIES_YF):
-        L.append(asset_row_open(name, prices.get(name, {})))
+        L.append(asset_row_close(name, prices.get(name, {})))
 
     L += ["", "---", "",
-        "## Sector ETFs — Open", "",
-        "| Sector | ETF | Open | Prev. Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
+        "## Sector ETFs — Prior Session", "",
+        "| Sector | ETF | Open | Close | Daily % | Weekly % | Monthly % | 3 Month % | 6 Month % |",
         "|--------|-----|------|-------------|---------|----------|-----------|-----------|-----------|",
     ]
     for ticker in ETFS:
-        L.append(etf_row_open(ticker, prices.get(ticker, {})))
+        L.append(etf_row_close(ticker, prices.get(ticker, {})))
 
     L += ["", "---", "",
         "## Volatility & Options Sentiment", "",
@@ -1416,6 +1324,9 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
             if dobj.weekday() >= 5:
                 pcts.append("")
                 continue
+            if d not in bd:
+                pcts.append("Closed" if market_holiday(d) else "—")
+                continue
             dates_sorted = sorted(bd.keys())
             before = [x for x in dates_sorted if x <= d]
             if len(before) < 2:
@@ -1429,10 +1340,9 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
     # Best/worst ETF for week
     etf_weekly = {}
     for ticker in ETFS:
-        mon_o = mon_prices.get(ticker, {}).get("open")
-        fri_c = fri_prices.get(ticker, {}).get("close")
-        if mon_o and fri_c:
-            etf_weekly[ticker] = pct(fri_c, mon_o)
+        w = fri_prices.get(ticker, {}).get("weekly")
+        if w is not None:
+            etf_weekly[ticker] = w
     best_etf = max(etf_weekly, key=etf_weekly.get) if etf_weekly else ""
     worst_etf = min(etf_weekly, key=etf_weekly.get) if etf_weekly else ""
     best_sector  = ETFS.get(best_etf, best_etf)
@@ -1455,13 +1365,11 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         "- ",
         "", "---", "",
         "## Major Indices — Week in Review", "",
-        "| Index | Mon Open | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
-        "|-------|----------|-----------|----------|-----------|-----------|-----------|-------|",
+        "| Index | Prev. Fri Close | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
+        "|-------|-----------------|-----------|----------|-----------|-----------|-----------|-------|",
     ]
     for name in INDICES:
-        mon_o = mon_prices.get(name, {}).get("open")
-        fri_c = fri_prices.get(name, {}).get("close")
-        L.append(idx_row_weekly(name, mon_o, fri_c, fri_prices.get(name, {})))
+        L.append(idx_row_weekly(name, fri_prices.get(name, {})))
 
     L += ["", "### Index Daily Breakdown",
         "| Index | Mon % | Tue % | Wed % | Thu % | Fri % | Weekly % |",
@@ -1469,9 +1377,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
     ]
     for name, ticker in INDICES.items():
         pcts = daily_pcts_for_index(name)
-        mon_o = mon_prices.get(name, {}).get("open")
-        fri_c = fri_prices.get(name, {}).get("close")
-        weekly = fmt_pct(pct(fri_c, mon_o)) if mon_o and fri_c else ""
+        weekly = fmt_pct(fri_prices.get(name, {}).get("weekly"))
         L.append(f"| {name} | {' | '.join(pcts)} | {weekly} |")
 
     L += global_section(fri_prices, "Global Markets — Week in Review", "Weekly %",
@@ -1479,33 +1385,27 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
 
     L += ["", "---", "",
         "## Crypto — Week in Review", "",
-        "| Asset | Mon Open | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
-        "|-------|----------|-----------|----------|-----------|-----------|-----------|-------|",
+        "| Asset | Prev. Fri Close | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
+        "|-------|-----------------|-----------|----------|-----------|-----------|-----------|-------|",
     ]
     for name in CRYPTO:
-        mon_o = mon_prices.get(name, {}).get("open")
-        fri_c = fri_prices.get(name, {}).get("close")
-        L.append(asset_row_weekly(name, mon_o, fri_c, fri_prices.get(name, {})))
+        L.append(asset_row_weekly(name, fri_prices.get(name, {})))
 
     L += ["", "---", "",
         "## Commodities — Week in Review", "",
-        "| Asset | Mon Open | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
-        "|-------|----------|-----------|----------|-----------|-----------|-----------|-------|",
+        "| Asset | Prev. Fri Close | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | YTD % |",
+        "|-------|-----------------|-----------|----------|-----------|-----------|-----------|-------|",
     ]
     for name in list(COMMODITIES_POLY) + list(COMMODITIES_YF):
-        mon_o = mon_prices.get(name, {}).get("open")
-        fri_c = fri_prices.get(name, {}).get("close")
-        L.append(asset_row_weekly(name, mon_o, fri_c, fri_prices.get(name, {})))
+        L.append(asset_row_weekly(name, fri_prices.get(name, {})))
 
     L += ["", "---", "",
         "## Sector Performance — Week", "",
-        "| Sector | ETF | Mon Open | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | Relative to S&P |",
+        "| Sector | ETF | Prev. Fri Close | Fri Close | Weekly % | Monthly % | 3 Month % | 6 Month % | Relative to S&P |",
         "|--------|-----|----------|-----------|----------|-----------|-----------|-----------|----------------|",
     ]
     for ticker in ETFS:
-        mon_o = mon_prices.get(ticker, {}).get("open")
-        fri_c = fri_prices.get(ticker, {}).get("close")
-        L.append(etf_row_weekly(ticker, mon_o, fri_c, fri_prices.get(ticker, {})))
+        L.append(etf_row_weekly(ticker, fri_prices.get(ticker, {}), fri_prices.get("S&P 500", {}).get("weekly")))
     L += [
         "",
         f"**Best sector this week:** {best_sector} ({best_etf}) {fmt_pct(etf_weekly.get(best_etf))}",
@@ -1774,15 +1674,11 @@ def main():
 
 
 
-    if len(dates) > 1 or report_type in ("weekly", "all"):
-        # Batch: fetch bars once
-        lookback_start = (datetime.strptime(dates[0], "%Y-%m-%d") - timedelta(days=260)).strftime("%Y-%m-%d")
-        end_date = dates[-1]
-        raw_bars = fetch_bars_all(lookback_start, end_date)
-        get_prices = lambda d: compute_prices_for_date(raw_bars, d)
-    else:
-        raw_bars = None
-        get_prices = lambda d: fetch_prices(d)
+    # One bar fetch per run (400 days back covers YTD for every backfill date).
+    lookback_start = (datetime.strptime(dates[0], "%Y-%m-%d") - timedelta(days=400)).strftime("%Y-%m-%d")
+    end_date = (datetime.strptime(dates[-1], "%Y-%m-%d") + timedelta(days=6)).strftime("%Y-%m-%d")
+    raw_bars = fetch_bars_all(lookback_start, end_date)
+    get_prices = lambda d: compute_prices_for_date(raw_bars, d)
 
     # Economic calendar cache is per-session (current week only from FF)
     # For dates (generate Open/Close)
@@ -1810,6 +1706,7 @@ def main():
                                             pre_g, pre_l, upgr, downgr, econ,
                                             fg_score, fg_label, earnings=earn,
                                             breadth=breadth,
+                                            prices_prior=get_prices(prev_session(report_date)),
                                             street=street_view_lines(
                                                 prev_session(report_date),
                                                 "Street View — How Wall Street Sees the Last Session's Movers "
@@ -1858,12 +1755,6 @@ def main():
             macro_mon = fetch_fred(monday_str)
             macro_fri = fetch_fred(friday_str)
             upgr, downgr = street_view.fetch_analyst_actions(friday_str, start=monday_str)
-
-            if raw_bars is None:
-                raw_bars = fetch_bars_all(
-                    (datetime.strptime(monday_str, "%Y-%m-%d") - timedelta(days=260)).strftime("%Y-%m-%d"),
-                    friday_str
-                )
 
             week_breadth = market_breadth.fetch_market_breadth(friday_str, week_start=monday_str)
             content = build_weekly_report(

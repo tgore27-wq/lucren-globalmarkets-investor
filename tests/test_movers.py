@@ -97,6 +97,34 @@ def test_compute_changes_prev_close_and_open_rows():
     bars = {"2026-12-22": {"c": 100.0, "o": 99.0}, "2026-12-23": {"c": 110.0, "o": 101.0}}
     ch = gr.compute_changes(bars, "2026-12-23")
     assert ch["prev_close"] == 100.0
-    assert "| 101.00 | 100.00 | +10.00% |" in gr.idx_row_open("S&P 500", ch)
-    ch["sector"] = "Technology"
-    assert "| XLK | 101.00 | 100.00 | +10.00% |" in gr.etf_row_open("XLK", ch)
+    # Open rows were removed in step 2 (Open now shows the prior session's close rows).
+    assert "| 101.00 | 110.00 | +10.00% |" in gr.idx_row_close("S&P 500", ch)
+
+
+# --- Task 2: week-to-date Weekly % -------------------------------------------
+import generate_report as gr
+
+
+def _bars(pairs):
+    return {d: {"c": c, "o": c} for d, c in pairs}
+
+
+def test_weekly_is_week_to_date():
+    bars = _bars([("2026-12-16", 90), ("2026-12-17", 95), ("2026-12-18", 100),
+                  ("2026-12-21", 101), ("2026-12-22", 102), ("2026-12-23", 102.5),
+                  ("2026-12-24", 103)])
+    assert gr.compute_changes(bars, "2026-12-24")["weekly"] == 3.0
+
+
+def test_weekly_none_without_prior_week():
+    bars = _bars([("2026-12-21", 101), ("2026-12-22", 102), ("2026-12-24", 103)])
+    assert gr.compute_changes(bars, "2026-12-24")["weekly"] is None
+
+
+def test_open_report_uses_prior_session_prices():
+    prior = {"S&P 500": {"close": 7400.0, "open": 7390.0, "daily": 0.5}}
+    today = {"S&P 500": {"close": 9999.0, "open": 9990.0, "daily": 9.0}}
+    text = gr.build_open_report("2026-12-28", today, {}, [], [], [], [], [], None, "",
+                                prices_prior=prior)
+    assert "7,400.00" in text and "9,999.00" not in text
+    assert "## Major Indices — Prior Session" in text
