@@ -6,6 +6,7 @@ Two free yfinance feeds:
   feed on 2026-11-12, so it is shown only when fresh (freshness gate).
 - consensus (recommendations + analyst_price_targets), which is current.
 """
+import math
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
@@ -25,18 +26,24 @@ def parse_rating_actions(df, ticker, company, start, end):
         if not (start <= d <= end):
             continue
         firm = row.get("Firm") if "Firm" in row else row.get("GradeCompany")
-        tgt = row.get("currentPriceTarget")
-        try:
-            tgt = float(tgt)
-        except (TypeError, ValueError):
-            tgt = 0.0
+        def _num(v):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return 0.0
+            return v if math.isfinite(v) else 0.0
+        tgt, prior = _num(row.get("currentPriceTarget")), _num(row.get("priorPriceTarget"))
+        if tgt > 0 and prior > 0 and round(prior) != round(tgt):
+            target = f"${prior:,.0f} → ${tgt:,.0f}"
+        else:
+            target = f"${tgt:,.0f}" if tgt > 0 else "—"
         out.append({
             "ticker": ticker,
             "company": company,
             "from": str(row.get("FromGrade") or "—"),
             "to": str(row.get("ToGrade") or "—"),
             "firm": str(firm or "—"),
-            "target": f"${tgt:,.0f}" if tgt > 0 else "—",
+            "target": target,
             "action": str(row.get("Action") or "").lower(),
             "date": d,
         })
@@ -167,9 +174,10 @@ def top_sectors(etf_pct, changes, n=3, per=3):
     out = []
     for etf, p in ranked:
         sector = ETF_GICS[etf]
-        leaders = sorted((m for m in changes if m.get("sector") == sector),
-                         key=lambda m: -m["pct"])[:per]
-        out.append({"etf": etf, "sector": sector, "pct": p, "leaders": leaders})
+        ranked_names = sorted((m for m in changes if m.get("sector") == sector),
+                              key=lambda m: -m["pct"])
+        out.append({"etf": etf, "sector": sector, "pct": p, "leaders": ranked_names[:per],
+                    "candidates": ranked_names, "per": per})
     return out
 
 
@@ -177,20 +185,34 @@ def build_blocks(sp_g, sp_l, ndx_changes, sectors, megacaps, changes_by_ticker):
     """Ordered (title, movers) blocks; a ticker appears once, in its first
     block; empty blocks are dropped."""
     from generate_report import fmt_pct
-    ndx_sorted = sorted(ndx_changes, key=lambda m: -m["pct"])
-    k = min(5, len(ndx_sorted) // 2)
-    ndx = ndx_sorted[:k] + (ndx_sorted[-k:] if k else [])
-    raw = [("S&P 500 Movers", list(sp_g) + list(sp_l)), ("Nasdaq-100 Movers", ndx)]
-    for s in sectors:
-        raw.append((f"{s['sector']} ({s['etf']} {fmt_pct(s['pct'])})", s["leaders"]))
+    seen = set()
+
+    def take(cands, k):
+        """First k candidates not already shown in an earlier block."""
+        out = []
+        for m in cands:
+            if len(out) == k:
+                break
+            if m["ticker"] not in seen:
+                out.append(m)
+                seen.add(m["ticker"])
+        return out
+
+    blocks = []
+
+    def add(title, ms):
+        if ms:
+            blocks.append((title, ms))
+
+    add("S&P 500 Movers", take(list(sp_g) + list(sp_l), len(sp_g) + len(sp_l)))
+    ndx_up = sorted((m for m in ndx_changes if m["pct"] > 0), key=lambda m: -m["pct"])
+    ndx_dn = sorted((m for m in ndx_changes if m["pct"] < 0), key=lambda m: m["pct"])
+    add("Nasdaq-100 Movers", take(ndx_up, 5) + take(ndx_dn, 5))
+    for sct in sectors:
+        add(f"{sct['sector']} ({sct['etf']} {fmt_pct(sct['pct'])})",
+            take(sct.get("candidates", sct["leaders"]), sct.get("per", len(sct["leaders"]))))
     mega = [changes_by_ticker.get(t) or {"ticker": t, "company": "", "pct": None} for t in megacaps]
-    raw.append(("Mega-Caps", mega))
-    seen, blocks = set(), []
-    for title, ms in raw:
-        keep = [m for m in ms if m["ticker"] not in seen]
-        seen.update(m["ticker"] for m in keep)
-        if keep:
-            blocks.append((title, keep))
+    add("Mega-Caps", take(mega, len(mega)))
     return blocks
 
 
@@ -214,6 +236,8 @@ def format_street_view(blocks, consensus, as_of_fetch, title, stale=False):
             cons = (f"Buy {c['buy']} · Hold {c['hold']} · Sell {c['sell']}"
                     if c.get("buy") is not None else None)
             mean, cur = c.get("mean"), c.get("current")
+            mean = mean if isinstance(mean, (int, float)) and math.isfinite(mean) and mean > 0 else None
+            cur = cur if isinstance(cur, (int, float)) and math.isfinite(cur) and cur > 0 else None
             target = f"${mean:,.0f}" if mean else None
             upside = fmt_pct(round((mean / cur - 1) * 100, 2)) if mean and cur else None
             L.append(f"| {cell(m['ticker'])} | {cell(m.get('company'))} | "

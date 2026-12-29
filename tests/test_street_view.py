@@ -14,7 +14,7 @@ def test_parse_rating_actions_firm_fallback():
     row = ["2026-12-23 09:00", "Bernstein", "Buy", "Hold", "up", "Raises", 380.0, 370.0]
     for col in ("Firm", "GradeCompany"):
         got = sv.parse_rating_actions(_ud([row], col), "AAPL", "Apple", "2026-12-22", "2026-12-24")
-        assert got[0]["firm"] == "Bernstein" and got[0]["target"] == "$380"
+        assert got[0]["firm"] == "Bernstein" and got[0]["target"] == "$370 → $380"  # prior → new (step 2)
         assert got[0]["action"] == "up" and got[0]["from"] == "Hold" and got[0]["to"] == "Buy"
     zero = ["2026-12-23 09:00", "Bernstein", "Buy", "Hold", "up", "Announces", 0.0, 0.0]
     assert sv.parse_rating_actions(_ud([zero]), "AAPL", "Apple", "2026-12-22", "2026-12-24")[0]["target"] == "—"
@@ -102,3 +102,46 @@ def test_prev_session_skips_weekends_and_holidays():
 
 def test_window_start_skips_holidays():
     assert sv._window_start("2026-12-28", 2) == "2026-12-24"
+
+
+# --- Task 10: deferred minors ------------------------------------------------
+import math as _math
+import pandas as _pd
+
+
+def _mv(t, pct, sector="Information Technology"):
+    return {"ticker": t, "company": t, "sector": sector, "pct": pct, "close": 1.0, "vol_ratio": None}
+
+
+def test_nan_target_dash():
+    lines = sv.format_street_view([("S&P 500 Movers", [_mv("AAA", 1.0)])],
+                                  {"AAA": {"buy": 1, "hold": 0, "sell": 0, "mean": float("nan"), "current": 10.0}},
+                                  "2026-12-29", "Street View")
+    row = next(l for l in lines if l.startswith("| AAA"))
+    assert "nan" not in row.lower() and row.endswith("| — | — |")
+
+
+def test_prior_target_rendering():
+    df = _pd.DataFrame({"Firm": ["MS"], "ToGrade": ["Buy"], "FromGrade": ["Hold"], "Action": ["up"],
+                        "currentPriceTarget": [380.0], "priorPriceTarget": [370.0]},
+                       index=_pd.DatetimeIndex(["2026-12-24"]))
+    out = sv.parse_rating_actions(df, "AAA", "A", "2026-12-24", "2026-12-24")
+    assert out[0]["target"] == "$370 → $380"
+
+
+def test_blocks_refill_after_dedupe():
+    sp_g = [_mv("A1", 9), _mv("A2", 8)]
+    ndx = [_mv("A1", 9), _mv("A2", 8)] + [_mv(f"N{i}", 7 - i) for i in range(6)] \
+        + [_mv(f"L{i}", -1 - i) for i in range(6)]
+    blocks = dict(sv.build_blocks(sp_g, [], ndx, [], [], {}))
+    n = blocks["Nasdaq-100 Movers"]
+    assert len([m for m in n if m["pct"] > 0]) == 5 and len([m for m in n if m["pct"] < 0]) == 5
+    assert not {"A1", "A2"} & {m["ticker"] for m in n}
+
+
+def test_sector_block_refills_after_dedupe():
+    changes = [_mv(f"T{i}", 10 - i) for i in range(6)]
+    sectors = sv.top_sectors({"XLK": 1.0}, changes, n=1, per=3)
+    blocks = dict(sv.build_blocks([changes[0], changes[1]], [], [], sectors, [], {}))
+    sec = next(v for k, v in blocks.items() if k.startswith("Information Technology"))
+    assert [m["ticker"] for m in sec] == ["T2", "T3", "T4"]
