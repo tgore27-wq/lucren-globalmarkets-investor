@@ -16,3 +16,4 @@ sp500_universe_cache.json
 ndx_universe_cache.json
 marketcap_cache.json
 .superpowers/
+earnings_dates_cache.json
