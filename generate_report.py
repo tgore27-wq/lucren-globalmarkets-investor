@@ -9,7 +9,7 @@ Data sources:
   Alpha Vantage    — Top Gainers / Losers                  (free tier)
   FRED API         — 10Y Yield, 2Y Yield, Fed Funds Rate, DXY
   Forex Factory    — Economic Calendar
-  Finnhub          — Analyst Actions
+  yfinance         — Analyst consensus / rating changes (street_view.py)
   yfinance         — Pre/After-Hours Movers (S&P 500)
   CNN              — Fear & Greed Index
 
@@ -35,6 +35,7 @@ import yfinance as yf
 
 import market_breadth
 import movers
+import street_view
 
 # ---------------------------------------------------------------------------
 # Config
@@ -62,7 +63,6 @@ FRED_KEY     = ENV.get("FRED_API_KEY", "")
 
 POLYGON_BASE = "https://api.polygon.io"
 AV_BASE      = "https://www.alphavantage.co/query"
-FINNHUB_BASE = "https://finnhub.io/api/v1"
 FRED_BASE    = "https://api.stlouisfed.org/fred"
 
 # ---------------------------------------------------------------------------
@@ -230,123 +230,6 @@ def fetch_fred(target_date):
 # ---------------------------------------------------------------------------
 # Alpha Vantage — Top Gainers / Losers
 # ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# Finnhub — Analyst Actions
-# ---------------------------------------------------------------------------
-
-def _finnhub_ok():
-    if not FINNHUB_KEY:
-        return False
-    try:
-        r = requests.get(f"{FINNHUB_BASE}/quote", params={
-            "symbol": "AAPL", "token": FINNHUB_KEY
-        }, timeout=8)
-        return "error" not in r.json()
-    except Exception:
-        return False
-
-_finnhub_valid = None
-
-def finnhub_valid():
-    global _finnhub_valid
-    if _finnhub_valid is None:
-        _finnhub_valid = _finnhub_ok()
-        if not _finnhub_valid:
-            print("  [Finnhub] Key invalid — skipping analyst actions.")
-    return _finnhub_valid
-
-
-def _fetch_analyst_actions_yfinance(target_date):
-    """yfinance fallback: pull real upgrade/downgrade data when Finnhub is unavailable."""
-    import yfinance as yf
-    import pandas as pd
-    watchlist = ["AAPL","MSFT","NVDA","AMZN","GOOG","META","TSLA","AVGO","NFLX",
-                 "AMD","MU","WDC","JPM","GS","MS","BAC","XOM","CVX","UNH","LLY"]
-    target_dt = datetime.strptime(target_date, "%Y-%m-%d").date()
-    # Also include yesterday for overnight actions
-    prev_dt   = (datetime.strptime(target_date, "%Y-%m-%d") - timedelta(days=1)).date()
-    upgrades, downgrades = [], []
-    seen = set()
-    for ticker in watchlist:
-        try:
-            hist = yf.Ticker(ticker).upgrades_downgrades
-            if hist is None or hist.empty:
-                continue
-            hist.index = pd.to_datetime(hist.index).date
-            day_data = hist[hist.index >= prev_dt]
-            for date_idx, row in day_data.iterrows():
-                action    = str(row.get("Action", "")).lower()
-                to_grade  = str(row.get("ToGrade", ""))
-                from_grade= str(row.get("FromGrade", ""))
-                firm      = str(row.get("GradeCompany", ""))
-                key = (ticker, firm, to_grade)
-                if key in seen:
-                    continue
-                seen.add(key)
-                entry = {
-                    "ticker":  ticker,
-                    "company": "",
-                    "from":    from_grade,
-                    "to":      to_grade,
-                    "firm":    firm,
-                    "target":  "—",
-                }
-                if action in ("up", "init"):
-                    upgrades.append(entry)
-                elif action in ("down",):
-                    downgrades.append(entry)
-            time.sleep(0.15)
-        except Exception:
-            pass
-    return upgrades[:6], downgrades[:6]
-
-
-def fetch_analyst_actions(target_date):
-    # Try Finnhub first (has price targets); fall back to yfinance (free, reliable)
-    if finnhub_valid():
-        print("Fetching analyst actions (Finnhub)...")
-        watchlist = ["AAPL","MSFT","NVDA","AMZN","GOOG","META","TSLA","AVGO","NFLX",
-                     "AMD","MU","WDC","JPM","GS","MS","BAC","XOM","CVX","UNH","LLY"]
-        upgrades, downgrades = [], []
-        seen = set()
-        from_dt = (datetime.strptime(target_date, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
-        for ticker in watchlist:
-            try:
-                r = requests.get(f"{FINNHUB_BASE}/stock/upgrade-downgrade", params={
-                    "symbol": ticker, "from": from_dt, "to": target_date,
-                    "token": FINNHUB_KEY
-                }, timeout=8)
-                for item in r.json():
-                    key = (item.get("symbol"), item.get("action","").lower(), item.get("toGrade",""))
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    action = item.get("action", "").lower()
-                    row = {
-                        "ticker":  item.get("symbol",""),
-                        "company": "",
-                        "from":    item.get("fromGrade",""),
-                        "to":      item.get("toGrade",""),
-                        "firm":    item.get("company",""),
-                        "target":  "",
-                    }
-                    if action in ("upgrade", "buy", "init"):
-                        upgrades.append(row)
-                    elif action in ("downgrade", "sell"):
-                        downgrades.append(row)
-                time.sleep(0.2)
-            except Exception:
-                pass
-        if upgrades or downgrades:
-            print(f"  Upgrades: {len(upgrades)}  Downgrades: {len(downgrades)}")
-            return upgrades[:6], downgrades[:6]
-
-    # Finnhub unavailable or returned nothing — use yfinance
-    print("Fetching analyst actions (yfinance fallback)...")
-    upgrades, downgrades = _fetch_analyst_actions_yfinance(target_date)
-    print(f"  Upgrades: {len(upgrades)}  Downgrades: {len(downgrades)}")
-    return upgrades, downgrades
 
 # ---------------------------------------------------------------------------
 # Forex Factory — Economic Calendar
@@ -519,7 +402,14 @@ def fetch_fear_greed():
     try:
         r = requests.get(
             "https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
-            headers={"User-Agent": "Mozilla/5.0"},
+            headers={
+                "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/131.0.0.0 Safari/537.36"),
+                "Accept": "application/json, text/plain, */*",
+                "Referer": "https://www.cnn.com/",
+                "Origin": "https://www.cnn.com",
+            },
             timeout=10
         )
         data = r.json()
@@ -910,21 +800,22 @@ def gainer_loser_rows(items, is_gainer=True):
         rows.append("| — | — | — | — | — | — | — |")
     return rows
 
-def analyst_rows(items):
-    rows = []
-    for x in items:
-        rows.append(f"| {x['ticker']} | {x['company']} | {x['from']} | {x['to']} | {x['firm']} | {x['target']} | |")
-    if not rows:
-        rows = ["| — | *No actions reported today* | — | — | — | — | — |"]
-    return rows
-
-def analyst_rows_no_reaction(items):
-    rows = []
-    for x in items:
-        rows.append(f"| {x['ticker']} | {x['company']} | {x['from']} | {x['to']} | {x['firm']} | {x['target']} |")
-    if not rows:
-        rows = ["| — | *No actions reported today* | — | — | — | — |"]
-    return rows
+def analyst_section(title, upgrades, downgrades):
+    """Analyst rating-change section, or [] when there is nothing fresh.
+    Each sub-table appears only if it has rows (no empty tables)."""
+    if not upgrades and not downgrades:
+        return []
+    L = ["", "---", "", title]
+    for name, items in (("Upgrades", upgrades), ("Downgrades", downgrades)):
+        if not items:
+            continue
+        L += ["", f"### {name}",
+              "| Ticker | Company | From | To | Firm | Price Target |",
+              "|--------|---------|------|----|------|--------------|"]
+        L += [f"| {cell(x.get('ticker'))} | {cell(x.get('company'))} | {cell(x.get('from'))} "
+              f"| {cell(x.get('to'))} | {cell(x.get('firm'))} | {cell(x.get('target'))} |"
+              for x in items]
+    return L
 
 def econ_rows(events, include_actual=False):
     rows = []
@@ -1168,18 +1059,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     ]
     L += mover_rows(pre_losers)
 
-    L += ["", "---", "",
-        "## Analyst Actions Overnight", "",
-        "### Upgrades",
-        "| Ticker | Company | From | To | Firm | New Price Target |",
-        "|--------|---------|------|----|------|-----------------|",
-    ]
-    L += analyst_rows_no_reaction(upgrades)
-    L += ["", "### Downgrades",
-        "| Ticker | Company | From | To | Firm | New Price Target |",
-        "|--------|---------|------|----|------|-----------------|",
-    ]
-    L += analyst_rows_no_reaction(downgrades)
+    L += analyst_section("## Analyst Actions — Overnight", upgrades, downgrades)
 
     L += ["", "---", "",
         "## Geopolitical & Macro Developments", "",
@@ -1346,18 +1226,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     ]
     L += gainer_loser_rows(losers, False)
 
-    L += ["", "---", "",
-        "## Analyst Actions — Today", "",
-        "### Upgrades",
-        "| Ticker | Company | From | To | Firm | New Price Target | After-Hours Reaction |",
-        "|--------|---------|------|----|------|-----------------|---------------------|",
-    ]
-    L += analyst_rows(upgrades)
-    L += ["", "### Downgrades",
-        "| Ticker | Company | From | To | Firm | New Price Target | After-Hours Reaction |",
-        "|--------|---------|------|----|------|-----------------|---------------------|",
-    ]
-    L += analyst_rows(downgrades)
+    L += analyst_section("## Analyst Actions — Today", upgrades, downgrades)
 
     L += ["", "---", "",
         "## Economic Releases — Today's Results", "",
@@ -1620,29 +1489,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         breadth.get("top_losers") if breadth else None,
         "## Top Losers of the Week (S&P 500)")
 
-    L += ["", "---", "",
-        "## Analyst Actions — Week in Review", "",
-        "### Notable Upgrades",
-        "| Ticker | Company | From | To | Firm | Price Target | Week % After |",
-        "|--------|---------|------|----|------|-------------|-------------|",
-    ]
-    if upgrades:
-        for x in upgrades:
-            L.append(f"| {x['ticker']} | {x['company']} | {x['from']} | {x['to']} | {x['firm']} | {x['target']} | |")
-    else:
-        L += ["| | | | | | | |", "| | | | | | | |"]
+    L += analyst_section("## Analyst Actions — Week in Review", upgrades, downgrades)
 
-    L += ["", "### Notable Downgrades",
-        "| Ticker | Company | From | To | Firm | Price Target | Week % After |",
-        "|--------|---------|------|----|------|-------------|-------------|",
-    ]
-    if downgrades:
-        for x in downgrades:
-            L.append(f"| {x['ticker']} | {x['company']} | {x['from']} | {x['to']} | {x['firm']} | {x['target']} | |")
-    else:
-        L += ["| | | | | | | |", "| | | | | | | |"]
-
-    # Economic calendar for the week
     L += ["", "---", "",
         "## Economic Releases — This Week", "",
         "| Day | Event | Actual | Forecast | Previous | Beat / Miss | Market Reaction |",
@@ -1780,8 +1628,6 @@ def main():
     print(f"Type : {report_type}")
     print(f"APIs : Polygon={'✓' if POLYGON_KEY else '✗'}  "
           f"AV={'✓' if AV_KEY else '✗'}  "
-          f"Finnhub={'✓' if FINNHUB_KEY else '✗'}  "
-          f"FMP={'✓' if FMP_KEY else '✗'}  "
           f"FRED={'✓' if FRED_KEY else '✗'}\n")
 
     # Fear & Greed (current — best we can do for historical is current value)
@@ -1812,7 +1658,7 @@ def main():
 
             prices  = get_prices(report_date)
             macro   = fetch_fred(report_date)
-            upgr, downgr = fetch_analyst_actions(report_date)
+            upgr, downgr = street_view.fetch_analyst_actions(report_date)
             econ    = fetch_economic_calendar(report_date)
             breadth = market_breadth.fetch_market_breadth(report_date)
 
@@ -1862,7 +1708,7 @@ def main():
 
             macro_mon = fetch_fred(monday_str)
             macro_fri = fetch_fred(friday_str)
-            upgr, downgr = fetch_analyst_actions(friday_str)
+            upgr, downgr = street_view.fetch_analyst_actions(friday_str, start=monday_str)
 
             if raw_bars is None:
                 raw_bars = fetch_bars_all(
