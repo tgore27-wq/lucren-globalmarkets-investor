@@ -19,6 +19,9 @@ import yfinance as yf
 
 CACHE_FILE = Path(__file__).parent / "sp500_universe_cache.json"
 CACHE_MAX_AGE_DAYS = 7
+NDX_CACHE_FILE = Path(__file__).parent / "ndx_universe_cache.json"
+NDX_URL = "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies"
+CAP_CACHE_FILE = Path(__file__).parent / "marketcap_cache.json"
 
 
 def get_sp500_universe():
@@ -51,6 +54,114 @@ def get_sp500_universe():
             print("  Falling back to stale cache.")
             return json.loads(CACHE_FILE.read_text())
         return []
+
+
+def company_key(name):
+    """Company identity ignoring share class: 'Alphabet Inc. (Class A)' -> 'alphabet inc.'"""
+    import re
+    return re.sub(r"\s*\(class [a-z]\)\s*$", "", str(name).strip(), flags=re.I).lower()
+
+
+def _cache_fresh(path):
+    return path.exists() and (time.time() - path.stat().st_mtime) / 86400 < CACHE_MAX_AGE_DAYS
+
+
+def _parse_ndx_html(html):
+    """Constituents from the Wikipedia NASDAQ-100 list: the first table with
+    a 'Ticker' column. Sector is the ICB Industry column."""
+    for t in pd.read_html(io.StringIO(html)):
+        cols = [str(c) for c in t.columns]
+        if "Ticker" not in cols:
+            continue
+        ind = next((c for c in cols if c.startswith("ICB Industry")), None)
+        return [
+            {
+                "ticker": str(row["Ticker"]).strip().replace(".", "-"),
+                "company": str(row["Company"]).strip(),
+                "sector": str(row[ind]).strip() if ind else "",
+            }
+            for _, row in t.iterrows()
+        ]
+    return []
+
+
+def get_ndx_universe():
+    """[{"ticker","company","sector"}] for Nasdaq-100 members; cached 7 days,
+    falls back to a stale cache if Wikipedia is unreachable."""
+    if _cache_fresh(NDX_CACHE_FILE):
+        return json.loads(NDX_CACHE_FILE.read_text())
+    try:
+        r = requests.get(NDX_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        universe = _parse_ndx_html(r.text)
+        if not universe:
+            raise ValueError("no Ticker table found")
+        NDX_CACHE_FILE.write_text(json.dumps(universe))
+        return universe
+    except Exception as e:
+        print(f"  [Nasdaq-100 universe] fetch failed: {e}")
+        if NDX_CACHE_FILE.exists():
+            return json.loads(NDX_CACHE_FILE.read_text())
+        return []
+
+
+@functools.lru_cache(maxsize=1)
+def get_ndx_bars():
+    """Nasdaq-100 daily bars (~3 months), downloaded once per process."""
+    universe = get_ndx_universe()
+    if not universe:
+        return None
+    try:
+        return yf.download([u["ticker"] for u in universe], period="3mo",
+                           progress=False, threads=True, group_by="ticker")
+    except Exception as e:
+        print(f"  [Nasdaq-100 bars] download failed: {e}")
+        return None
+
+
+def get_market_caps(tickers):
+    """{ticker: market cap} via yfinance fast_info (8 threads), cached 7 days.
+    Tickers that fail are omitted."""
+    from concurrent.futures import ThreadPoolExecutor
+    cache = {}
+    if CAP_CACHE_FILE.exists():
+        try:
+            cache = json.loads(CAP_CACHE_FILE.read_text())
+        except Exception:
+            cache = {}
+    if not _cache_fresh(CAP_CACHE_FILE):
+        cache = {}
+    missing = [t for t in tickers if t not in cache]
+    if missing:
+        def one(t):
+            try:
+                return t, float(yf.Ticker(t).fast_info["marketCap"])
+            except Exception:
+                return t, None
+        with ThreadPoolExecutor(8) as ex:
+            for t, cap in ex.map(one, missing):
+                if cap:
+                    cache[t] = cap
+        try:
+            CAP_CACHE_FILE.write_text(json.dumps(cache))
+        except Exception as e:
+            print(f"  [market caps] cache write failed: {e}")
+    return {t: cache[t] for t in tickers if t in cache}
+
+
+def top_by_market_cap(n=10):
+    """The n largest S&P 500 tickers by market cap."""
+    universe = get_sp500_universe()
+    caps = get_market_caps([u["ticker"] for u in universe])
+    company = {u["ticker"]: company_key(u.get("company", u["ticker"])) for u in universe}
+    out, seen = [], set()
+    for t in sorted(caps, key=caps.get, reverse=True):
+        if company.get(t, t) in seen:
+            continue  # second share class of the same company (GOOG vs GOOGL)
+        seen.add(company.get(t, t))
+        out.append(t)
+        if len(out) == n:
+            break
+    return out
 
 
 def fetch_breadth_bars(universe):
