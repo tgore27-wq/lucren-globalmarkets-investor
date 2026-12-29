@@ -91,3 +91,21 @@ def test_market_status_early_close():
     assert "**Market Status:** Pre-Market / Opening · Early close: 1:00 PM ET" in opn
     normal = gr.build_close_report("2026-12-23", {}, {}, [], [], [], [], [], [], [], None, "")
     assert "**Market Status:** Closed" in normal
+
+
+def test_fg_gauge_reads_dash_format():
+    import convert_to_pdf as cp
+    assert cp.extract_fg_number("**CNN Fear & Greed Index:** 52 — Neutral")[0] == 52
+    assert cp.extract_fg_number("**CNN Fear & Greed Index:** 19 — Extreme Fear")[0] == 19
+
+
+def test_fed_rate_is_target_range():
+    md = gr.build_close_report("2026-12-24", {}, {"Fed Target Low": 4.0, "Fed Target High": 4.25,
+                                                  "Fed Funds Rate": 3.88}, [], [], [], [], [], [], [], None, "")
+    assert "**Current Fed Funds Rate:** 4.00–4.25% (target range)" in md
+    assert "3.88" not in md
+
+
+def test_aaii_line_not_blank_template():
+    md = gr.build_close_report("2026-12-24", {}, {}, [], [], [], [], [], [], [], None, "")
+    assert "Bulls  %" not in md

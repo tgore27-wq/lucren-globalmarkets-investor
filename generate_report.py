@@ -153,7 +153,9 @@ MACRO_YF = {
 
 FRED_SERIES = {
     "2Y Yield":       "DGS2",
-    "Fed Funds Rate": "FEDFUNDS",
+    "Fed Funds Rate": "FEDFUNDS",      # monthly average (lags) — not shown in reports
+    "Fed Target Low":  "DFEDTARL",
+    "Fed Target High": "DFEDTARU",
 }
 
 DISCLAIMER = (
@@ -757,6 +759,11 @@ def yield_rows(prices, macro, session_date):
     ]
 
 
+def fed_range(macro):
+    lo, hi = macro.get("Fed Target Low"), macro.get("Fed Target High")
+    return f"{lo:.2f}–{hi:.2f}% (target range)" if lo is not None and hi is not None else "—"
+
+
 def compute_spread(y10, y2):
     if y10 is not None and y2 is not None:
         spread_bps = round((y10 - y2) * 100)
@@ -1184,7 +1191,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 
     yield_val = f"{y10:.2f}%" if y10 else ""
     y2_val    = f"{y2:.2f}%" if y2 else ""
-    fed_val   = f"{fed:.2f}%" if fed else ""
+    fed_val   = fed_range(macro)
     dxy_val   = f"{dxy:,.2f}" if dxy else ""
     spread_str = f"{spread_bps:+d} bps" if spread_bps is not None else ""
     spread_sig = spread_signal(spread_bps)
@@ -1336,7 +1343,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
     L += ["", "---", "",
         "## Sentiment Gauges", "",
         f"- **CNN Fear & Greed Index:** {fg_str}",
-        "- **AAII Sentiment (latest weekly):** Bulls  % | Bears  % | Neutral  %",
+        "- **AAII Sentiment (latest weekly):** — (no free data source)",
         "- **Reading:**",
     ]
 
@@ -1377,7 +1384,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
 
     yield_val  = f"{y10:.2f}%" if y10 else ""
     y2_val     = f"{y2:.2f}%" if y2 else ""
-    fed_val    = f"{fed:.2f}%" if fed else ""
+    fed_val    = fed_range(macro)
     dxy_val    = f"{dxy:,.2f}" if dxy else ""
     spread_str = f"{spread_bps:+d} bps" if spread_bps is not None else ""
     spread_sig = spread_signal(spread_bps)
@@ -1504,7 +1511,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     L += ["", "---", "",
         "## Sentiment Gauges", "",
         f"- **CNN Fear & Greed Index:** {fg_str}",
-        "- **AAII Sentiment (latest weekly):** Bulls  % | Bears  % | Neutral  %",
+        "- **AAII Sentiment (latest weekly):** — (no free data source)",
         "- **Reading:**",
     ]
 
@@ -1785,7 +1792,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                 L.append(f"| {day_label} | {cell(e.get('event'))} | {cell(actual)} | {cell(est)} "
                          f"| {cell(prev)} | {cell(beat_miss)} | |")   # Market Reaction: Claude's
 
-    fed_val = f"{fed:.2f}%" if fed else ""
+    fed_val = fed_range(macro_fri)
 
     L += [
         "",
@@ -1807,7 +1814,7 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
     L += ["", "---", "",
         "## Sentiment Gauges — Weekly", "",
         f"- **CNN Fear & Greed Index (Friday):** {fg_str} | Weekly trend: Rising / Falling / Stable",
-        "- **AAII Sentiment (latest weekly):** Bulls  % | Bears  % | Neutral  %",
+        "- **AAII Sentiment (latest weekly):** — (no free data source)",
         "- **Reading:**",
     ]
 

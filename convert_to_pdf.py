@@ -548,7 +548,8 @@ def extract_fg_number(text):
     freeform prose — a paragraph can easily contain an unrelated '16.90
     (moderate)' (e.g. a VIX level) that would falsely match a looser pattern.
     """
-    m = re.search(r'fear\s*&\s*greed[^~\d]*~?\s*(\d{1,3})\s*(?:/\s*100)?\s*\((\w[\w\s]*?)\)', text, re.I)
+    m = (re.search(r'fear\s*&\s*greed[^~\d]*~?\s*(\d{1,3})\s*(?:/\s*100)?\s*\((\w[\w\s]*?)\)', text, re.I)
+         or re.search(r'fear\s*&\s*greed[^~\d]*~?\s*(\d{1,3})\s*[—–-]\s*([A-Za-z][A-Za-z ]*?)\s*$', text, re.I))
     if m:
         try:
             v = int(m.group(1))
