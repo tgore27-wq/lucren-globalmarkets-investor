@@ -36,6 +36,7 @@ import yfinance as yf
 import market_breadth
 import movers
 import street_view
+import global_markets
 
 # ---------------------------------------------------------------------------
 # Config
@@ -77,12 +78,23 @@ INDICES = {
 }
 
 INTL_INDICES = {
-    "Japan":       ("Nikkei 225",       "^N225"),
-    "South Korea": ("KOSPI",            "^KS11"),
-    "Germany":     ("DAX",              "^GDAXI"),
-    "UK":          ("FTSE 100",         "^FTSE"),
-    "Hong Kong":   ("Hang Seng",        "^HSI"),
-    "China":       ("Shanghai Comp.",   "000001.SS"),
+    "Japan":       ("Nikkei 225",     "^N225"),
+    "South Korea": ("KOSPI",          "^KS11"),
+    "Hong Kong":   ("Hang Seng",      "^HSI"),
+    "China":       ("Shanghai Comp.", "000001.SS"),
+    "Taiwan":      ("TAIEX",          "^TWII"),
+    "India":       ("Nifty 50",       "^NSEI"),
+    "Australia":   ("ASX 200",        "^AXJO"),
+    "Germany":     ("DAX",            "^GDAXI"),
+    "UK":          ("FTSE 100",       "^FTSE"),
+    "France":      ("CAC 40",         "^FCHI"),
+    "Eurozone":    ("Euro Stoxx 50",  "^STOXX50E"),
+    "Switzerland": ("SMI",            "^SSMI"),
+    "Spain":       ("IBEX 35",        "^IBEX"),
+    "Italy":       ("FTSE MIB",       "FTSEMIB.MI"),
+    "Canada":      ("TSX",            "^GSPTSE"),
+    "Brazil":      ("Bovespa",        "^BVSP"),
+    "Mexico":      ("IPC",            "^MXX"),
 }
 
 ETFS = {
@@ -786,9 +798,22 @@ def etf_row_weekly(ticker, mon_open, fri_close, d):
             f"| {weekly} | {fmt_pct(d.get('monthly'))} | {fmt_pct(d.get('3month'))} "
             f"| {fmt_pct(d.get('6month'))} | {rel} |")
 
-def intl_row(country, d):
-    index_name = d.get("index_name", "")
-    return f"| {country} | {index_name} | {fmt_price(d.get('close'))} | {fmt_pct(d.get('daily'))} | |"
+AMERICAS_EX_US = {"Canada", "Brazil", "Mexico"}
+
+def global_section(prices, title, pct_label, is_fresh, key="daily", exclude=()):
+    """Global Market Movers section from a prices dict holding intl_<country>.
+    `exclude`: countries left out entirely (e.g. the Americas from the Open
+    report — they trade alongside the US, so have no 'overnight' session)."""
+    rows = []
+    for country, (index_name, _) in INTL_INDICES.items():
+        if country in exclude:
+            continue
+        d = dict(prices.get(f"intl_{country}", {}) or {})
+        d["country"], d["index_name"] = country, index_name
+        rows.append(d)
+    top, bottom, closed = global_markets.rank_global(rows, is_fresh, key=key)
+    return ["", "---", ""] + global_markets.format_global_table(top, bottom, closed, title,
+                                                              pct_label, key=key)
 
 def gainer_loser_rows(items, is_gainer=True):
     """items: movers.Mover dicts. Columns: Rank | Ticker | Company | Close |
@@ -962,14 +987,9 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         "- ",
         "- ",
         "- ",
-        "", "---", "",
-        "## International Markets — Overnight",
-        "",
-        "| Market | Index | Close | Daily % | Note |",
-        "|--------|-------|-------|---------|------|",
     ]
-    for country in INTL_INDICES:
-        L.append(intl_row(country, prices.get(f"intl_{country}", {})))
+    L += global_section(prices, "Global Markets — Overnight Leaders & Laggards", "Daily %",
+                        lambda d: d == report_date, exclude=AMERICAS_EX_US)
 
     L += ["", "---", "",
         "## Major Indices — Open", "",
@@ -1167,6 +1187,9 @@ def build_close_report(report_date, prices, macro, gainers, losers,
     ]
     for name in INDICES:
         L.append(idx_row_close(name, prices.get(name, {})))
+
+    L += global_section(prices, "Global Markets — Today", "Daily %",
+                        lambda d: d == report_date)
 
     L += ["", "---", "",
         "## Crypto — 4PM ET Snapshot", "",
@@ -1403,6 +1426,9 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         fri_c = fri_prices.get(name, {}).get("close")
         weekly = fmt_pct(pct(fri_c, mon_o)) if mon_o and fri_c else ""
         L.append(f"| {name} | {' | '.join(pcts)} | {weekly} |")
+
+    L += global_section(fri_prices, "Global Markets — Week in Review", "Weekly %",
+                        lambda d: monday_str <= d <= friday_str, key="weekly")
 
     L += ["", "---", "",
         "## Crypto — Week in Review", "",
