@@ -75,4 +75,4 @@ def test_upgrades_frame_memoized(monkeypatch):
 def test_holiday_close_report_uses_closed_rows():
     text = (gr.build_close_report("2026-12-25", {}, {}, [{"ticker": "OLD", "company": "", "close": 1.0, "pct": 1.0, "vol_ratio": None}],
                                             [], [], [], [], [], [], None, ""))
-    assert "OLD" not in text and text.count("Market closed — no US session") == 2
+    assert "OLD" not in text and text.count("Market closed — no US session") == 3  # gainers, losers, unusual volume

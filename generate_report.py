@@ -1001,6 +1001,19 @@ def headlines_section(items):
     return out + ["", "---", ""]
 
 
+def unusual_volume_section(rows, title, session_open):
+    out = [f"## {title}", "", "| Ticker | Company | Move | Volume vs 20-day Avg |",
+           "|--------|---------|------|----------------------|"]
+    if not session_open:
+        out.append("| — | Market closed — no US session | — | — |")
+    elif not rows:
+        out.append("| — | No unusual volume this session. | — | — |")
+    for m in (rows if session_open else []):
+        out.append(f"| {m['ticker']} | {cell(m.get('company'))} | {fmt_pct(m.get('pct'))} "
+                   f"| {m['vol_ratio']:.1f}x |")
+    return out + ["", "---", ""]
+
+
 def finish_report(L, kind, footer):
     """Reorder sections into reader order, then append disclaimer + footer."""
     body = report_layout.reorder("\n".join(L), kind)
@@ -1010,7 +1023,7 @@ def finish_report(L, kind, footer):
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
                       earnings=None, breadth=None, street=None, prices_prior=None,
-                      futures=None, futures_prev=None, headlines=None):
+                      futures=None, futures_prev=None, headlines=None, unusual=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1052,7 +1065,8 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening'}",
         "", "---", "",
     ] + page1_sections("open", report_date, prices, futures=futures,
-                       futures_prev=futures_prev) + headlines_section(headlines or []) + [
+                       futures_prev=futures_prev) + headlines_section(headlines or []) \
+      + unusual_volume_section(unusual or [], "Unusual Volume — Prior Session (S&P 500)", True) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1205,7 +1219,8 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 
 def build_close_report(report_date, prices, macro, gainers, losers,
                        ah_gainers, ah_losers, upgrades, downgrades, econ_events,
-                       fg_score, fg_label, breadth=None, street=None, headlines=None):
+                       fg_score, fg_label, breadth=None, street=None, headlines=None,
+                       unusual=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1241,7 +1256,8 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         f"**Generated:** {now_et} ET",
         f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else 'Closed'}",
         "", "---", "",
-    ] + page1_sections("close", report_date, prices) + headlines_section(headlines or []) + [
+    ] + page1_sections("close", report_date, prices) + headlines_section(headlines or []) \
+      + unusual_volume_section(unusual or [], "Unusual Volume (S&P 500)", is_session(report_date)) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1401,7 +1417,7 @@ def week_bounds(any_date_str):
 
 def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                         econ_week_events, upgrades, downgrades, fg_score, fg_label,
-                        breadth=None, street=None, headlines=None):
+                        breadth=None, street=None, headlines=None, unusual=None):
     monday_str, friday_str = week_bounds(week_date)
     monday = datetime.strptime(monday_str, "%Y-%m-%d")
     friday = datetime.strptime(friday_str, "%Y-%m-%d")
@@ -1478,7 +1494,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         f"**Trading Days This Week:** {len(trading_days_with_data)}",
         "", "---", "",
     ] + page1_sections("weekly", friday_str, fri_prices, week=(monday_str, friday_str)) \
-      + headlines_section(headlines or []) + [
+      + headlines_section(headlines or []) \
+      + unusual_volume_section(unusual or [], "Unusual Volume — Week (S&P 500)", True) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1831,6 +1848,10 @@ def main():
                                             fg_score, fg_label, earnings=earn,
                                             breadth=breadth,
                                             prices_prior=get_prices(prev_session(report_date)),
+                                            unusual=movers.unusual_volume(movers.daily_changes(
+                                                market_breadth.get_sp500_bars(),
+                                                market_breadth.get_sp500_universe(),
+                                                prev_session(report_date))),
                                             futures=movers.last_price_before(
                                                 movers.fetch_intraday(list(glance.FUTURES), report_date),
                                                 report_date),
@@ -1846,9 +1867,10 @@ def main():
                 print(f"  ✓ Open  → {out}")
 
             if report_type in ("close", "both", "all"):
-                gainers, losers = movers.rank_movers(movers.daily_changes(
+                sp_changes = movers.daily_changes(
                     market_breadth.get_sp500_bars(),
-                    market_breadth.get_sp500_universe(), report_date))
+                    market_breadth.get_sp500_universe(), report_date)
+                gainers, losers = movers.rank_movers(sp_changes)
                 ah_g, ah_l = movers.fetch_extended_movers("post", report_date, n=3)
                 print(f"  S&P 500 movers: +{[m['ticker'] for m in gainers]} "
                       f"-{[m['ticker'] for m in losers]}")
@@ -1856,6 +1878,7 @@ def main():
                                              gainers, losers, ah_g, ah_l,
                                              upgr, downgr, econ, fg_score, fg_label,
                                              breadth=breadth,
+                                             unusual=movers.unusual_volume(sp_changes),
                                              headlines=news_feeds.top_headlines(
                                                  news_items, *news_feeds.report_window("Close_", report_date)),
                                              street=(street_view_lines(
@@ -1894,6 +1917,9 @@ def main():
                 monday_str, raw_bars, macro_mon, macro_fri,
                 econ_week, upgr, downgr, fg_score, fg_label,
                 breadth=week_breadth,
+                unusual=movers.unusual_volume(movers.daily_changes(
+                    market_breadth.get_sp500_bars(), market_breadth.get_sp500_universe(),
+                    friday_str, week_start=monday_str)),
                 headlines=news_feeds.top_headlines(
                     news_items, *news_feeds.report_window("Weekly_", monday_str)),
                 street=street_view_lines(friday_str, "Street View — The Week's Movers",

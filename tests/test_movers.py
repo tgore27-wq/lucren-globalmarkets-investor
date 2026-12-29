@@ -149,3 +149,39 @@ def test_yield_rows_no_bare_bps():
     assert "as of Dec 23" in text
     assert "| bps |" not in text
     assert "98.40" in text
+
+
+# --- Task 7: Unusual Volume ---------------------------------------------------
+def _m(t, r, pct=1.0):
+    return {"ticker": t, "company": t + " Inc", "sector": "", "close": 1.0, "pct": pct, "vol_ratio": r}
+
+
+def test_unusual_volume_threshold_and_order():
+    got = movers.unusual_volume([_m("A", 1.2), _m("B", 3.0), _m("C", None), _m("D", 1.5),
+                                 _m("E", 2.0)], n=5, min_ratio=1.5)
+    assert [m["ticker"] for m in got] == ["B", "E", "D"]
+
+
+def test_weekly_vol_ratio(make_bars):
+    # 22 bars from 2026-11-20 (Fri); week starts Mon 2026-12-14 (bars 17..21 -> 5 bars)
+    n = 25
+    vols = [1_000_000] * 20 + [3_000_000] * 5
+    bars = make_bars({"AAA": [100 + i for i in range(n)]}, {"AAA": vols}, start="2026-11-09")
+    week_start = str(bars.index[20].date())
+    ch = movers.daily_changes(bars, [{"ticker": "AAA", "company": "A"}], str(bars.index[-1].date()),
+                              week_start=week_start)
+    assert round(ch[0]["vol_ratio"], 2) == 3.0
+
+
+def test_unusual_volume_holiday():
+    text = gr.build_close_report("2026-12-25", {}, {}, [], [], [], [], [], [], [], None, "",
+                                 unusual=[_m("OLD", 4.0)])
+    sec = text.split("## Unusual Volume", 1)[1].split("\n## ", 1)[0]
+    assert "Market closed — no US session" in sec and "OLD" not in sec
+
+
+def test_unusual_volume_section_rows():
+    lines = gr.unusual_volume_section([_m("NVDA", 2.44, 3.1)], "Unusual Volume (S&P 500)", True)
+    assert "| NVDA | NVDA Inc | +3.10% | 2.4x |" in lines
+    empty = gr.unusual_volume_section([], "Unusual Volume (S&P 500)", True)
+    assert "| — | No unusual volume this session. | — | — |" in empty

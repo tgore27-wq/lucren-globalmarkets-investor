@@ -57,7 +57,15 @@ def daily_changes(bars, universe, as_of, week_start=None):
         vols = _series(bars, ticker, "Volume")
         vols = vols[vols.index <= closes.index[-1]]
         vol_ratio = None
-        if len(vols) >= VOL_AVG_BARS:
+        if monday is not None:
+            # Weekly: this week's mean volume vs the 20 bars before the week.
+            prior = vols[vols.index < monday]
+            this_week = vols[vols.index >= monday]
+            if len(prior) >= VOL_AVG_BARS and not this_week.empty:
+                avg = float(prior.tail(VOL_AVG_BARS).mean())
+                if avg and not math.isnan(avg):
+                    vol_ratio = float(this_week.mean()) / avg
+        elif len(vols) >= VOL_AVG_BARS:
             avg = float(vols.tail(VOL_AVG_BARS).mean())
             if avg and not math.isnan(avg):
                 vol_ratio = float(vols.iloc[-1]) / avg
@@ -71,6 +79,12 @@ def daily_changes(bars, universe, as_of, week_start=None):
             "vol_ratio": vol_ratio,
         })
     return out
+
+
+def unusual_volume(changes, n=5, min_ratio=1.5):
+    """Movers whose volume ratio is at least min_ratio, highest first."""
+    hits = [m for m in changes if m.get("vol_ratio") is not None and m["vol_ratio"] >= min_ratio]
+    return sorted(hits, key=lambda m: -m["vol_ratio"])[:n]
 
 
 def rank_movers(changes, n=5):
