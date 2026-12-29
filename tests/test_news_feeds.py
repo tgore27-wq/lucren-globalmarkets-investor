@@ -49,3 +49,51 @@ def test_system_prompt_protects_new_tables():
     assert "Street View" in fn.SYSTEM_PROMPT and "Global Markets" in fn.SYSTEM_PROMPT
     assert "otherwise write `—`" in fn.SYSTEM_PROMPT
     assert "infer from the biggest daily movers" not in fn.SYSTEM_PROMPT
+
+
+# --- Task 5: Top Headlines ---------------------------------------------------
+from datetime import datetime as _dt, timezone as _tz
+import generate_report as _gr
+
+_T = _dt(2026, 12, 24, 15, 0, tzinfo=_tz.utc)
+
+
+def _it(src, rank, title=None, when=_T):
+    return {"title": title or f"{src} story {rank}", "source": src, "rank": rank, "published": when}
+
+
+def test_parse_rss_sets_rank():
+    xml = ("<rss><channel><item><title>A</title><pubDate>Thu, 24 Dec 2026 15:00:00 GMT</pubDate></item>"
+           "<item><title>B</title><pubDate>Thu, 24 Dec 2026 14:00:00 GMT</pubDate></item></channel></rss>")
+    assert [i["rank"] for i in nf.parse_rss(xml, "CNBC")] == [0, 1]
+
+
+def test_top_headlines_round_robin():
+    items = [_it("CNBC", 2), _it("CNBC", 0), _it("CNBC", 1), _it("CNBC Economy", 1),
+             _it("CNBC Economy", 0), _it("MarketWatch", 0)]
+    start, end = _dt(2026, 12, 24, 0, tzinfo=_tz.utc), _dt(2026, 12, 25, tzinfo=_tz.utc)
+    got = [(i["source"], i["rank"]) for i in nf.top_headlines(items, start, end)]
+    assert got == [("CNBC", 0), ("CNBC Economy", 0), ("MarketWatch", 0),
+                   ("CNBC", 1), ("CNBC Economy", 1)]
+
+
+def test_top_headlines_excludes_earnings_feed_and_window():
+    early = _dt(2026, 12, 23, 1, tzinfo=_tz.utc)
+    items = [_it("CNBC Earnings", 0), _it("CNBC", 0, when=early), _it("MarketWatch", 0),
+             _it("CNBC Investing", 0, title="MarketWatch story 0")]  # dup title
+    start, end = _dt(2026, 12, 24, 0, tzinfo=_tz.utc), _dt(2026, 12, 25, tzinfo=_tz.utc)
+    got = nf.top_headlines(items, start, end)
+    # dedupe keeps the first feed in feed order (Investing precedes MarketWatch)
+    assert [(i["source"], i["title"]) for i in got] == [("CNBC Investing", "MarketWatch story 0")]
+
+
+def test_headlines_section_empty():
+    lines = _gr.headlines_section([])
+    assert lines[0] == "## Top Headlines"
+    assert "| — | No headlines available for this session. |" in lines
+
+
+def test_headlines_section_source_tags():
+    lines = _gr.headlines_section([_it("CNBC Economy", 0, "Fed holds"), _it("MarketWatch", 0, "Stocks rise | again")])
+    assert "| CNBC | Fed holds |" in lines
+    assert "| MW | Stocks rise / again |" in lines

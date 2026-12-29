@@ -39,6 +39,7 @@ import movers
 import street_view
 import report_layout
 import glance
+import news_feeds
 import global_markets
 
 # ---------------------------------------------------------------------------
@@ -989,6 +990,17 @@ def page1_sections(kind, report_date, prices, futures=None, week=None, futures_p
             + glance.scoreboard_section(rows, s_label) + ["", "---", ""])
 
 
+def headlines_section(items):
+    """Top Headlines table: source tag + headline exactly as published."""
+    out = ["## Top Headlines", "", "| Source | Headline |", "|--------|----------|"]
+    for it in items:
+        tag = "MW" if it["source"] == "MarketWatch" else "CNBC"
+        out.append(f"| {tag} | {it['title'].replace('|', '/')} |")
+    if not items:
+        out.append("| — | No headlines available for this session. |")
+    return out + ["", "---", ""]
+
+
 def finish_report(L, kind, footer):
     """Reorder sections into reader order, then append disclaimer + footer."""
     body = report_layout.reorder("\n".join(L), kind)
@@ -998,7 +1010,7 @@ def finish_report(L, kind, footer):
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
                       earnings=None, breadth=None, street=None, prices_prior=None,
-                      futures=None, futures_prev=None):
+                      futures=None, futures_prev=None, headlines=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1040,7 +1052,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening'}",
         "", "---", "",
     ] + page1_sections("open", report_date, prices, futures=futures,
-                       futures_prev=futures_prev) + [
+                       futures_prev=futures_prev) + headlines_section(headlines or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1193,7 +1205,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
 
 def build_close_report(report_date, prices, macro, gainers, losers,
                        ah_gainers, ah_losers, upgrades, downgrades, econ_events,
-                       fg_score, fg_label, breadth=None, street=None):
+                       fg_score, fg_label, breadth=None, street=None, headlines=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
     dow    = datetime.strptime(report_date, "%Y-%m-%d").strftime("%A")
@@ -1229,7 +1241,7 @@ def build_close_report(report_date, prices, macro, gainers, losers,
         f"**Generated:** {now_et} ET",
         f"**Market Status:** {'CLOSED ALL DAY — ' + market_holiday(report_date) if market_holiday(report_date) else 'Closed'}",
         "", "---", "",
-    ] + page1_sections("close", report_date, prices) + [
+    ] + page1_sections("close", report_date, prices) + headlines_section(headlines or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1389,7 +1401,7 @@ def week_bounds(any_date_str):
 
 def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
                         econ_week_events, upgrades, downgrades, fg_score, fg_label,
-                        breadth=None, street=None):
+                        breadth=None, street=None, headlines=None):
     monday_str, friday_str = week_bounds(week_date)
     monday = datetime.strptime(monday_str, "%Y-%m-%d")
     friday = datetime.strptime(friday_str, "%Y-%m-%d")
@@ -1465,7 +1477,8 @@ def build_weekly_report(week_date, raw_bars, macro_mon, macro_fri,
         f"**Generated:** {now_et} ET",
         f"**Trading Days This Week:** {len(trading_days_with_data)}",
         "", "---", "",
-    ] + page1_sections("weekly", friday_str, fri_prices, week=(monday_str, friday_str)) + [
+    ] + page1_sections("weekly", friday_str, fri_prices, week=(monday_str, friday_str)) \
+      + headlines_section(headlines or []) + [
         "## Market Tone",
         "**Overall:** Bullish / Cautiously Bullish / Neutral / Cautious / Bearish",
         "",
@@ -1788,6 +1801,8 @@ def main():
     end_date = (datetime.strptime(dates[-1], "%Y-%m-%d") + timedelta(days=6)).strftime("%Y-%m-%d")
     raw_bars = fetch_bars_all(lookback_start, end_date)
     get_prices = lambda d: compute_prices_for_date(raw_bars, d)
+    print("Fetching headlines (CNBC, MarketWatch RSS)...")
+    news_items = news_feeds.fetch_all()
 
     # Economic calendar cache is per-session (current week only from FF)
     # For dates (generate Open/Close)
@@ -1820,6 +1835,8 @@ def main():
                                                 movers.fetch_intraday(list(glance.FUTURES), report_date),
                                                 report_date),
                                             futures_prev=futures_prev_close(report_date),
+                                            headlines=news_feeds.top_headlines(
+                                                news_items, *news_feeds.report_window("Open_", report_date)),
                                             street=street_view_lines(
                                                 prev_session(report_date),
                                                 "Street View — How Wall Street Sees the Last Session's Movers "
@@ -1839,6 +1856,8 @@ def main():
                                              gainers, losers, ah_g, ah_l,
                                              upgr, downgr, econ, fg_score, fg_label,
                                              breadth=breadth,
+                                             headlines=news_feeds.top_headlines(
+                                                 news_items, *news_feeds.report_window("Close_", report_date)),
                                              street=(street_view_lines(
                                                  report_date, "Street View — How Wall Street Sees Today's Movers")
                                                  if is_session(report_date) else None))
@@ -1875,6 +1894,8 @@ def main():
                 monday_str, raw_bars, macro_mon, macro_fri,
                 econ_week, upgr, downgr, fg_score, fg_label,
                 breadth=week_breadth,
+                headlines=news_feeds.top_headlines(
+                    news_items, *news_feeds.report_window("Weekly_", monday_str)),
                 street=street_view_lines(friday_str, "Street View — The Week's Movers",
                                          week_start=monday_str)
             )

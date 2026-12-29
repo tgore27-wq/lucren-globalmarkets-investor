@@ -14,11 +14,13 @@ import requests
 
 NY = ZoneInfo("America/New_York")
 FEEDS = [
-    ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
-    ("CNBC Markets", "https://www.cnbc.com/id/20910258/device/rss/rss.html"),
-    ("CNBC Earnings", "https://www.cnbc.com/id/15839135/device/rss/rss.html"),
+    ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),            # US Top News
+    ("CNBC Economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html"),
+    ("CNBC Investing", "https://www.cnbc.com/id/15839069/device/rss/rss.html"),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
+    ("CNBC Earnings", "https://www.cnbc.com/id/15839135/device/rss/rss.html"),    # narrative only
 ]
+HEADLINE_FEEDS = ("CNBC", "CNBC Economy", "CNBC Investing", "MarketWatch")
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 NO_NEWS = "(No headlines available for this report window — do not reference specific news.)"
@@ -32,6 +34,7 @@ def parse_rss(xml_text, source):
     except ET.ParseError:
         return []
     out = []
+    rank = 0
     for item in root.iter("item"):
         title = html.unescape((item.findtext("title") or "").strip())
         try:
@@ -41,8 +44,9 @@ def parse_rss(xml_text, source):
         except (TypeError, ValueError, IndexError):
             continue
         if title:
-            out.append({"title": title, "source": source,
+            out.append({"title": title, "source": source, "rank": rank,
                         "published": pub.astimezone(timezone.utc)})
+            rank += 1
     return out
 
 
@@ -66,6 +70,30 @@ def select_headlines(items, start, end, limit=30):
         out.append(it)
         if len(out) == limit:
             break
+    return out
+
+
+def top_headlines(items, start, end, n=5, feed_order=HEADLINE_FEEDS):
+    """Top n headlines in [start, end]: round-robin across feed_order, each
+    feed in its editors' order (RSS rank). CNBC Earnings is never included."""
+    queues = []
+    for src in feed_order:
+        q = sorted((i for i in items if i["source"] == src and start <= i["published"] <= end
+                    and not i["title"].endswith("- Top Stories")),
+                   key=lambda i: i.get("rank", 0))
+        queues.append(q)
+    seen, out = set(), []
+    while any(queues) and len(out) < n:
+        for q in queues:
+            while q:
+                it = q.pop(0)
+                k = _norm(it["title"])
+                if k not in seen:
+                    seen.add(k)
+                    out.append(it)
+                    break
+            if len(out) == n:
+                break
     return out
 
 
