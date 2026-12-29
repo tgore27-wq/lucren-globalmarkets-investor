@@ -1017,7 +1017,17 @@ def futures_prev_close(report_date):
     return out
 
 
-def page1_sections(kind, report_date, prices, futures=None, week=None, futures_prev=None):
+def ndx_changes(report_date):
+    """Nasdaq-100 (^NDX) changes as of the last session before report_date."""
+    try:
+        return compute_changes(yf_bars_to_dict(yf_history("^NDX", period="2y")),
+                               prev_session(report_date))
+    except Exception as e:
+        print(f"  [^NDX] failed: {e}")
+        return {}
+
+
+def page1_sections(kind, report_date, prices, futures=None, week=None, futures_prev=None, ndx=None):
     """Markets at a Glance + Index Scoreboard markdown for page 1.
 
     prices: the dict the report's detail tables use (Open: prior session).
@@ -1036,7 +1046,7 @@ def page1_sections(kind, report_date, prices, futures=None, week=None, futures_p
     elif kind == "open":
         g_label = f"Prior close {_short(sess)}" if sess else "Prior close"
         if futures and any(futures.get(f) for f in glance.FUTURES):
-            rows = glance.futures_rows(futures, prices, futures_prev or {})
+            rows = glance.futures_rows(futures, prices, futures_prev or {}, ndx=ndx)
             s_label = f"Futures, pre-market {_short(report_date)}"
         else:
             rows = glance.index_rows(prices, names)
@@ -1214,7 +1224,7 @@ def finish_report(L, kind, footer):
 def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
                       upgrades, downgrades, econ_events, fg_score, fg_label,
                       earnings=None, breadth=None, street=None, prices_prior=None,
-                      futures=None, futures_prev=None, headlines=None, unusual=None,
+                      futures=None, futures_prev=None, headlines=None, unusual=None, ndx=None,
                       earnings_res=None, fed_odds=None):
     fdate  = datetime.strptime(report_date, "%Y-%m-%d").strftime("%m-%d-%y")
     dstr   = datetime.strptime(report_date, "%Y-%m-%d").strftime("%B %-d, %Y")
@@ -1257,7 +1267,7 @@ def build_open_report(report_date, prices, macro, pre_gainers, pre_losers,
         f"**Market Status:** {'CLOSED — ' + market_holiday(report_date) if market_holiday(report_date) else 'Pre-Market / Opening' + (' · Early close: ' + US_EARLY_CLOSES[report_date] if report_date in US_EARLY_CLOSES else '')}",
         "", "---", "",
     ] + page1_sections("open", report_date, prices, futures=futures,
-                       futures_prev=futures_prev) + headlines_section(headlines or []) \
+                       futures_prev=futures_prev, ndx=ndx) + headlines_section(headlines or []) \
       + unusual_volume_section(unusual, "Unusual Volume — Prior Session (S&P 500)", True) \
       + (earnings_res or []) + [
         "## Market Tone",
@@ -2057,6 +2067,7 @@ def main():
                                                 movers.fetch_intraday(list(glance.FUTURES), report_date),
                                                 report_date),
                                             futures_prev=futures_prev_close(report_date),
+                                            ndx=ndx_changes(report_date),
                                             headlines=news_feeds.top_headlines(
                                                 news_items, *news_feeds.report_window("Open_", report_date)),
                                             street=street_view_lines(

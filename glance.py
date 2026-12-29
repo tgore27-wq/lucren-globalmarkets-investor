@@ -57,15 +57,21 @@ def index_rows(prices, names, day_key="daily", week_key="weekly"):
              "ytd": (prices.get(n) or {}).get("ytd")} for n in names]
 
 
-def futures_rows(futures_last, prior, futures_prev):
+# NQ=F tracks the Nasdaq-100, not the Composite the report's tables use,
+# so its tile is labelled (and its Week/YTD taken from ^NDX) accordingly.
+FUTURES_LABEL = {"NQ=F": "Nasdaq-100"}
+
+
+def futures_rows(futures_last, prior, futures_prev, ndx=None):
     """Level = live futures price; Day % = vs that future's prior-session
-    close (NQ tracks the Nasdaq-100, so index closes can't be the base);
-    Week/YTD = the index's prior-session values."""
+    close; Week/YTD = the tracked index's prior-session values (ndx =
+    compute_changes for ^NDX; without it the Nasdaq-100 tile shows dashes,
+    never the Composite's numbers)."""
     rows = []
     for sym, name in FUTURES.items():
-        p = prior.get(name) or {}
+        p = (ndx or {}) if sym in FUTURES_LABEL else (prior.get(name) or {})
         lvl, ref = futures_last.get(sym), futures_prev.get(sym)
-        rows.append({"name": name, "level": lvl,
+        rows.append({"name": FUTURES_LABEL.get(sym, name), "level": lvl,
                      "day": (lvl / ref - 1) * 100 if lvl and ref else None,
                      "week": p.get("weekly"), "ytd": p.get("ytd")})
     return rows

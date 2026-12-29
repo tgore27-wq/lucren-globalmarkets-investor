@@ -37,13 +37,24 @@ def test_futures_rows():
     sp = next(r for r in rows if r["name"] == "S&P 500")
     assert sp["level"] == 7480.5 and round(sp["day"], 2) == 0.67
     assert sp["week"] == 1.78 and sp["ytd"] == 8.55
-    nq = next(r for r in rows if r["name"] == "Nasdaq")
+    nq = next(r for r in rows if r["name"] == "Nasdaq-100")
     assert round(nq["day"], 2) == 0.67
 
 
 def test_futures_rows_no_prev_close_is_dash():
     rows = glance.futures_rows({"NQ=F": 28086.25}, {"Nasdaq": {"close": 25187.15}}, {})
-    assert next(r for r in rows if r["name"] == "Nasdaq")["day"] is None
+    assert next(r for r in rows if r["name"] == "Nasdaq-100")["day"] is None
+
+
+def test_nasdaq_futures_tile_uses_ndx_week_ytd_not_composite():
+    prior = {"Nasdaq": {"close": 25091.0, "weekly": -0.38, "ytd": 7.95}}
+    ndx = {"weekly": -0.51, "ytd": 12.40}
+    rows = glance.futures_rows({"NQ=F": 28139.5}, prior, {"NQ=F": 28184.0}, ndx=ndx)
+    nq = next(r for r in rows if r["name"] == "Nasdaq-100")
+    assert (nq["week"], nq["ytd"]) == (-0.51, 12.40)
+    rows = glance.futures_rows({"NQ=F": 28139.5}, prior, {"NQ=F": 28184.0})
+    nq = next(r for r in rows if r["name"] == "Nasdaq-100")
+    assert nq["week"] is None and nq["ytd"] is None  # never the Composite's
 
 
 def test_scoreboard_open_fallback_label():
@@ -92,3 +103,15 @@ def test_tile_sub_labels_follow_headers():
     md = "\n".join(["# T", "", "---", ""] + glance.scoreboard_section(rows, "x", cols=("Week %", "Month %", "YTD %")))
     html = cp.render_html(md)
     assert "<b>Month</b>" in html and "<b>YTD</b>" in html
+
+
+def test_open_report_nasdaq100_tile_end_to_end():
+    prior = {"S&P 500": {"close": 7419.0, "daily": -0.2, "weekly": -0.16, "ytd": 8.38, "date": "2026-12-28"},
+             "Nasdaq": {"close": 25091.0, "daily": -0.3, "weekly": -0.38, "ytd": 7.95, "date": "2026-12-28"}}
+    text = gr.build_open_report("2026-12-29", {}, {}, [], [], [], [], [], None, "",
+                                prices_prior=prior, futures={"ES=F": 7479.0, "NQ=F": 28139.5},
+                                futures_prev={"ES=F": 7480.5, "NQ=F": 28184.6},
+                                ndx={"weekly": -0.51, "ytd": 12.40})
+    sec = text.split("## Index Scoreboard", 1)[1].split("\n## ", 1)[0]
+    assert "| Nasdaq-100 | 28,139.50 | -0.16% | -0.51% | +12.40% |" in sec
+    assert "| Nasdaq |" not in sec
