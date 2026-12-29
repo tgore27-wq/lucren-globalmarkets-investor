@@ -70,3 +70,25 @@ def test_last_price_before():
     cols = pd.MultiIndex.from_tuples([("ES=F", "Close")])
     df = pd.DataFrame([[7400.0], [7410.0], [7420.0]], index=idx, columns=cols)
     assert movers.last_price_before(df, "2026-12-28") == {"ES=F": 7410.0}
+
+
+def test_glance_weekly_uses_week_change():
+    prices = {"Bitcoin (BTC)": {"close": 49873.28, "daily": 1.41, "weekly": 7.48}}
+    lines = glance.glance_section(prices, "Week close", pct_key="weekly")
+    assert "| Item | Value | Week % |" in lines and "| Bitcoin | $49,873 | +7.48% |" in lines
+
+
+def test_weekly_scoreboard_week_month_ytd():
+    prices = {"S&P 500": {"close": 7430.93, "daily": 0.71, "weekly": 1.78, "monthly": 3.19,
+                          "ytd": 8.55, "date": "2026-12-24"}}
+    lines = gr.page1_sections("weekly", "2026-12-25", prices, week=("2026-12-21", "2026-12-25"))
+    assert "| Index | Level | Week % | Month % | YTD % |" in lines
+    assert "| S&P 500 | 7,430.93 | +1.78% | +3.19% | +8.55% |" in lines
+
+
+def test_tile_sub_labels_follow_headers():
+    import convert_to_pdf as cp
+    rows = [{"name": "S&P 500", "level": 1.0, "day": 1.0, "week": 2.0, "ytd": 3.0}]
+    md = "\n".join(["# T", "", "---", ""] + glance.scoreboard_section(rows, "x", cols=("Week %", "Month %", "YTD %")))
+    html = cp.render_html(md)
+    assert "<b>Month</b>" in html and "<b>YTD</b>" in html

@@ -36,21 +36,24 @@ def _value(v, kind):
     return f"{v:,.2f}"
 
 
-def glance_section(prices, as_of_label):
+def glance_section(prices, as_of_label, pct_key="daily"):
+    """pct_key "weekly" for the Weekly report (matches its tables)."""
+    head = "Week %" if pct_key == "weekly" else "Day %"
     out = ["## Markets at a Glance", "", f"As of {as_of_label}", "",
-           "| Item | Value | Day % |", "|------|-------|-------|"]
+           f"| Item | Value | {head} |", "|------|-------|-------|"]
     for label, key, kind in GLANCE_ITEMS:
         d = prices.get(key) or {}
-        day = DASH if kind == "yield" else _pct(d.get("daily"))
+        day = DASH if kind == "yield" else _pct(d.get(pct_key))
         out.append(f"| {label} | {_value(d.get('close'), kind)} | {day} |")
     return out
 
 
-def index_rows(prices, names, day_key="daily"):
-    """Scoreboard rows from compute_changes dicts (Close / fallback / Weekly)."""
+def index_rows(prices, names, day_key="daily", week_key="weekly"):
+    """Scoreboard rows from compute_changes dicts. Weekly report: day_key
+    "weekly", week_key "monthly" (columns Week / Month / YTD)."""
     return [{"name": n, "level": (prices.get(n) or {}).get("close"),
              "day": (prices.get(n) or {}).get(day_key),
-             "week": (prices.get(n) or {}).get("weekly"),
+             "week": (prices.get(n) or {}).get(week_key),
              "ytd": (prices.get(n) or {}).get("ytd")} for n in names]
 
 
@@ -68,9 +71,10 @@ def futures_rows(futures_last, prior, futures_prev):
     return rows
 
 
-def scoreboard_section(rows, label):
+def scoreboard_section(rows, label, cols=("Day %", "Week %", "YTD %")):
     out = ["## Index Scoreboard", "", label, "",
-           "| Index | Level | Day % | Week % | YTD % |", "|-------|-------|-------|--------|-------|"]
+           f"| Index | Level | {cols[0]} | {cols[1]} | {cols[2]} |",
+           "|-------|-------|-------|--------|-------|"]
     for r in rows:
         lvl = DASH if r.get("level") is None else f"{r['level']:,.2f}"
         out.append(f"| {r['name']} | {lvl} | {_pct(r.get('day'))} | "

@@ -1006,8 +1006,11 @@ def page1_sections(kind, report_date, prices, futures=None, week=None, futures_p
     if kind == "weekly":
         mon, fri = week
         g_label = f"Week close {_short(sess)}" if sess else "Week close"
-        rows = glance.index_rows(prices, names, day_key="weekly")
+        rows = glance.index_rows(prices, names, day_key="weekly", week_key="monthly")
         s_label = f"Week of {_short(mon)}–{_short(fri)}"
+        return (glance.glance_section(prices, g_label, pct_key="weekly") + ["", "---", ""]
+                + glance.scoreboard_section(rows, s_label, cols=("Week %", "Month %", "YTD %"))
+                + ["", "---", ""])
     elif kind == "open":
         g_label = f"Prior close {_short(sess)}" if sess else "Prior close"
         if futures and any(futures.get(f) for f in glance.FUTURES):

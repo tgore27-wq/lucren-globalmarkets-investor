@@ -484,14 +484,17 @@ def render_scoreboard_node(node: Node, glance_asof=''):
     if label and f'As of {label}' != glance_asof:
         out.append(f'<div class="asof">{esc(label)}</div>')
     out.append('<div class="tiles">')
+    heads = node.tables[0].headers if node.tables else []
+    sub1 = heads[3].replace('%', '').strip() if len(heads) > 4 else 'Week'
+    sub2 = heads[4].replace('%', '').strip() if len(heads) > 4 else 'YTD'
     for row in (node.tables[0].rows if node.tables else []):
         name, level, day, week, ytd = (row + [''] * 5)[:5]
         out.append(
             f'<div class="tile"><div class="tn">{esc(name)}</div>'
             f'<div class="tv">{esc(level)}</div>'
             f'<div class="tc {_signed_cls(day)}">{esc(day)}</div>'
-            f'<div class="tsub"><span><b>Week</b><i class="{_signed_cls(week)}">{esc(week)}</i></span>'
-            f'<span><b>YTD</b><i class="{_signed_cls(ytd)}">{esc(ytd)}</i></span></div></div>')
+            f'<div class="tsub"><span><b>{esc(sub1)}</b><i class="{_signed_cls(week)}">{esc(week)}</i></span>'
+            f'<span><b>{esc(sub2)}</b><i class="{_signed_cls(ytd)}">{esc(ytd)}</i></span></div></div>')
     out.append('</div></div>')
     return ''.join(out)
 
